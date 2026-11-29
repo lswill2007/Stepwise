@@ -57,7 +57,7 @@ enum ProviderCatalog {
         guard let t = ModelTiers.forProvider(preset.id) else { return preset }
         var p = preset
         var seen = Set<String>()
-        p.presetModels = ([t.high, t.mid, t.low] + preset.presetModels).filter { seen.insert($0).inserted }
+        p.presetModels = ([t.high, t.mid, t.low] + [t.notes].compactMap { $0 } + preset.presetModels).filter { seen.insert($0).inserted }
         return p
     }
 
@@ -160,6 +160,7 @@ enum ProviderCatalog {
 /// - 低：只用来识别图像（手写作答、拍照导入的题目），快又便宜，不用来判断对错
 /// - 中：“中级”组合里讲解、检查、出题、预先求解答案、整理笔记
 /// - 高：“高级”组合里同上；每百万 token 的价格不超过 Claude Opus 5.5（$4 / $20）
+/// - 整理笔记：服务商有 Claude Opus 5.5 的，两个组合里整理笔记都用它（notes）；没有的跟着组合的中档或高档
 /// 模型名称都对过 models.dev 上各服务商的模型列表（2026-11），聚合平台再对过平台自己的列表。
 /// 中、高档都在 App 里实测过 8 道微积分检查（4 道错、4 道对，含漏绝对值、上下限代反、分部积分符号错）：
 /// 判错一次就不用；每次检查要等半分钟以上的也不用。实测（经 AIHubMix，2026-11-20）：
@@ -180,16 +181,19 @@ struct ModelTiers: Equatable {
     let low: String
     let mid: String
     let high: String
+    /// 整理笔记单独用的模型（Claude Opus 5.5）；nil 表示这个服务商没有，跟着组合的模型
+    var notes: String? = nil
 
     static let byProvider: [String: ModelTiers] = [
-        "anthropic": ModelTiers(low: "claude-haiku-5-5", mid: "claude-sonnet-5-5", high: "claude-opus-5-5"),
+        "anthropic": ModelTiers(low: "claude-haiku-5-5", mid: "claude-sonnet-5-5", high: "claude-opus-5-5", notes: "claude-opus-5-5"),
         // 中档用 gpt-6.1-terra：难题检查实测（54 次，含手写、繁体和英文 DSE 题）和 Sonnet 5.5 一样全对，
         // 更快，每次请求的费用约是 Sonnet 5.5 的 30%。
         // 高档用 gpt-6.2-sol（以前是 Opus 5.5）：2026-11-27 实测和 Opus 一样全对，快一倍多，费用约是 Opus 的四分之一；
         // MathArena（2026-11）上数学成绩最高的一档（最高思考档 91.2%）
-        "aihubmix": ModelTiers(low: "claude-haiku-5-5", mid: "gpt-6.1-terra", high: "gpt-6.2-sol"),
-        "302ai": ModelTiers(low: "claude-haiku-5-5", mid: "claude-sonnet-5-5", high: "claude-opus-5-5"),
-        "openrouter": ModelTiers(low: "anthropic/claude-haiku-5.5", mid: "anthropic/claude-sonnet-5.5", high: "anthropic/claude-opus-5.5"),
+        "aihubmix": ModelTiers(low: "claude-haiku-5-5", mid: "gpt-6.1-terra", high: "gpt-6.2-sol", notes: "claude-opus-5-5"),
+        "302ai": ModelTiers(low: "claude-haiku-5-5", mid: "claude-sonnet-5-5", high: "claude-opus-5-5", notes: "claude-opus-5-5"),
+        "openrouter": ModelTiers(low: "anthropic/claude-haiku-5.5", mid: "anthropic/claude-sonnet-5.5", high: "anthropic/claude-opus-5.5",
+                                  notes: "anthropic/claude-opus-5.5"),
         // $0.1/$0.5、$1/$5、$2/$10
         "openai": ModelTiers(low: "gpt-6-luna", mid: "gpt-6.1-terra", high: "gpt-6.2-sol"),
         // $0.3/$2.5、$1.5/$7.5、$4/$20（2026-12-01 起；之前 $2/$10）。
@@ -221,8 +225,14 @@ struct ModelCombo: Identifiable, Equatable {
     /// 这个组合在某个服务商里用的模型
     func model(in tiers: ModelTiers) -> String { id == "advanced" ? tiers.high : tiers.mid }
 
+    /// 这个组合在某个服务商里整理笔记用的模型：有 Claude Opus 5.5 就用它，没有就和其他的一样
+    func noteModel(in tiers: ModelTiers) -> String { tiers.notes ?? model(in: tiers) }
+
     func summary(_ tiers: ModelTiers) -> String {
         let lead = id == "advanced" ? L("最准") : L("又快又准")
+        if noteModel(in: tiers) != model(in: tiers) {
+            return String(localized: "\(lead)：讲解、检查、出题和预先求解答案用 \(model(in: tiers))，整理笔记用 \(noteModel(in: tiers))，识别图片用 \(tiers.low)")
+        }
         return String(localized: "\(lead)：讲解、检查、出题、预先求解答案和整理笔记都用 \(model(in: tiers))，识别图片用 \(tiers.low)")
     }
 

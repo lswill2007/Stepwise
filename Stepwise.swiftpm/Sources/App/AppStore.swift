@@ -934,7 +934,7 @@ final class AppStore: ObservableObject {
         questionProviderID = p.id
         questionModel = model
         noteProviderID = p.id
-        noteModel = model
+        noteModel = combo.noteModel(in: tiers)
         // 先用强模型解出答案，检查时对答案，不容易改错
         presolveAnswers = true
     }
@@ -947,7 +947,7 @@ final class AppStore: ObservableObject {
             return p.model == m
                 && gradingProviderID == p.id && gradingModel == m
                 && questionProviderID == p.id && questionModel == m
-                && noteProviderID == p.id && noteModel == m
+                && noteProviderID == p.id && noteModel == c.noteModel(in: tiers)
         }
     }
 
