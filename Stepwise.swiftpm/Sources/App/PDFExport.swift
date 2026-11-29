@@ -67,9 +67,26 @@ final class PDFExporter: ObservableObject {
 
         try Task.checkCancellation()
         phase = L("正在排版…")
-        let html = doc.page()
         #if os(iOS)
-        let data = try await PDFRenderer.render(html: html, title: doc.title)
+        // 排版出来的部分（笔记、题集，不止一篇时还有封面目录）；只导出 PDF 笔记时没有这一部分
+        var data: Data? = doc.isEmpty ? nil : try await PDFRenderer.render(html: doc.page(), title: doc.title)
+        // 直接导入的 PDF 笔记：原来的每一页连同上面的笔迹全部接在后面，不受上面几个选项影响
+        let pdfNotes = notes.filter { $0.pdf != nil }
+        if !pdfNotes.isEmpty {
+            try Task.checkCancellation()
+            phase = L("正在导出 PDF 的页面和笔迹…")
+            let title = doc.title
+            let pages = try await Task.detached(priority: .userInitiated) { try PDFNoteExport.render(pdfNotes, title: title) }.value
+            if let typeset = data {
+                guard let joined = PDFNoteExport.join(typeset, pages, title: title) else {
+                    throw LLMError(message: L("没能生成 PDF，请再试一次。"))
+                }
+                data = joined
+            } else {
+                data = pages
+            }
+        }
+        guard let data else { throw LLMError(message: L("没能生成 PDF，请再试一次。")) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PDF", isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -136,6 +153,8 @@ struct PDFDocumentBuilder {
     /// 要转写的手写图片（JPEG），HTML 里在 \u{1}INK序号\u{1} 的位置放转写结果
     private(set) var inks: [Data] = []
     private var body = ""
+    /// 没有要排版的内容（只导出了直接导入的 PDF 笔记）
+    var isEmpty: Bool { body.isEmpty }
     /// 上一道题共用题干的那一组：同一组的题干只印一次
     private var lastStemGroup: UUID?
 
@@ -154,8 +173,10 @@ struct PDFDocumentBuilder {
         // 不止一篇：第一页是封面和目录
         if count > 1 {
             var list = ""
-            for n in notes { list += "<li><span class=\"kind\">\(Self.esc(L("笔记")))</span>\(Self.esc(n.title))</li>" }
+            // 直接导入的 PDF 笔记接在最后（原样的页面，不重新排版），目录里也排在最后
+            for n in notes where n.pdf == nil { list += "<li><span class=\"kind\">\(Self.esc(L("笔记")))</span>\(Self.esc(n.title))</li>" }
             for s in sets { list += "<li><span class=\"kind\">\(Self.esc(L("题集")))</span>\(Self.esc(s.title))</li>" }
+            for n in notes where n.pdf != nil { list += "<li><span class=\"kind\">PDF</span>\(Self.esc(n.title))</li>" }
             body += """
                 <section class="doc cover">
                 <div class="cover-brand">Stepwise</div>
@@ -166,7 +187,7 @@ struct PDFDocumentBuilder {
                 </section>
                 """
         }
-        for n in notes { addNote(n) }
+        for n in notes where n.pdf == nil { addNote(n) }
         for s in sets { addSet(s) }
     }
 

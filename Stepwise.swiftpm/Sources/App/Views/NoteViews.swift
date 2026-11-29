@@ -354,6 +354,12 @@ struct NoteOutlineView: View {
 
     /// 笔记块里的 Markdown 小标题作为目录；没有小标题的块用第一行
     static func outline(_ doc: NoteDoc, store: AppStore) -> [Item] {
+        // 直接导入的 PDF：目录就是页码
+        if let pdf = doc.pdf {
+            return pdf.pages.enumerated().map { index, page in
+                Item(id: page.id.uuidString, blockID: page.id, title: String(localized: "第 \(index + 1) 页"), level: 3, icon: nil)
+            }
+        }
         var items: [Item] = []
         var exerciseNumber = 0
         for block in doc.blocks {

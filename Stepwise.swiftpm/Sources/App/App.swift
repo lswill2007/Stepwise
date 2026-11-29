@@ -46,6 +46,10 @@ struct RootView: View {
     @State private var fullScreenOutline = false
     @State private var showImport = false
     @State private var showNoteImport = false
+    /// 正在选要直接导入当笔记的 PDF
+    @State private var showPDFImport = false
+    /// 正在读选好的 PDF
+    @State private var readingPDF = false
     @State private var showSettings = false
     /// 第一次打开：请用户选“我的 iPad”，数据存在那里的 Stepwise Files
     @State private var showFolderPrompt = false
@@ -104,8 +108,23 @@ struct RootView: View {
         }
     }
 
+    /// 选好的 PDF 直接当一篇笔记：读文件、数每一页的大小在后台做（iCloud 里的文件要先下载，页数多的要一会儿），读好了建笔记并打开
+    private func importPDF(_ url: URL) {
+        let folderID = store.takeImportFolder()
+        readingPDF = true
+        Task {
+            do {
+                let file = try await Task.detached(priority: .userInitiated) { try PDFNoteFile.read(url) }.value
+                try store.importPDFNote(file, folderID: folderID)
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+            readingPDF = false
+        }
+    }
+
     private var sidebar: some View {
-        SidebarView(showImport: $showImport, showNoteImport: $showNoteImport, showSettings: $showSettings)
+        SidebarView(showImport: $showImport, showNoteImport: $showNoteImport, showPDFImport: $showPDFImport, showSettings: $showSettings)
     }
 
     /// 打开了题集、收藏或笔记（中间一栏有东西可显示）
@@ -443,9 +462,15 @@ struct RootView: View {
     /// 右边的页面：整个题集（或收藏）是一本笔记本，中间的题目列表当目录用
     @ViewBuilder
     private var detail: some View {
-        if let noteID = store.selectedNoteID, store.note(noteID) != nil {
-            NoteDocView(noteID: noteID)
-                .id(noteID)
+        if let noteID = store.selectedNoteID, let doc = store.note(noteID) {
+            // 直接导入的 PDF：一页一页的原文件，只有基础的书写工具
+            if doc.pdf != nil {
+                PDFNoteView(noteID: noteID)
+                    .id(noteID)
+            } else {
+                NoteDocView(noteID: noteID)
+                    .id(noteID)
+            }
         } else if store.isMistakeBook {
             NotebookView(setID: nil)
                 .id(AppStore.mistakeBookID)
@@ -469,6 +494,19 @@ struct RootView: View {
         }
         .sheet(isPresented: $showNoteImport) {
             NoteImportView()
+        }
+        .fileImporter(isPresented: $showPDFImport, allowedContentTypes: [.pdf]) { result in
+            switch result {
+            case .success(let url): importPDF(url)
+            case .failure(let error): store.errorMessage = error.localizedDescription
+            }
+        }
+        .overlay {
+            if readingPDF {
+                ProgressView("正在导入 PDF…")
+                    .padding(18)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()

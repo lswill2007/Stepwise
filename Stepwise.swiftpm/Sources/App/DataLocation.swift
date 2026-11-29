@@ -13,10 +13,12 @@ enum DataLocation {
     static let boardsFile = "boards.json"
     static let imagesFolder = "images"
     static let drawingsFolder = "drawings"
+    /// 直接导入当笔记的 PDF 原文件
+    static let pdfsFolder = "pdfs"
     /// API Key、服务商和选的模型（只在用户选的文件夹里有，见 SettingsFile）
     static let settingsFile = "settings.json"
     static let jsonFiles = [foldersFile, notesFile, boardsFile, libraryFile]
-    static let ownNames: Set<String> = [libraryFile, foldersFile, notesFile, boardsFile, settingsFile, imagesFolder, drawingsFolder]
+    static let ownNames: Set<String> = [libraryFile, foldersFile, notesFile, boardsFile, settingsFile, imagesFolder, drawingsFolder, pdfsFolder]
 
     /// 选定的文件夹存成 bookmark 放在 UserDefaults；重装 App 后会清空，需要重新选
     static let bookmarkKey = "dataFolderBookmark"
@@ -52,6 +54,7 @@ enum DataLocation {
     static func url(_ name: String) -> URL { root.appendingPathComponent(name) }
     static var imagesDirectory: URL { root.appendingPathComponent(imagesFolder, isDirectory: true) }
     static var drawingsDirectory: URL { root.appendingPathComponent(drawingsFolder, isDirectory: true) }
+    static var pdfsDirectory: URL { root.appendingPathComponent(pdfsFolder, isDirectory: true) }
 
     // MARK: - 启动
 
@@ -324,7 +327,7 @@ enum DataLocation {
             if targetAccess { target.stopAccessingSecurityScopedResource() }
         }
         let fm = FileManager.default
-        for folder in [imagesFolder, drawingsFolder] {
+        for folder in [imagesFolder, drawingsFolder, pdfsFolder] {
             let from = source.appendingPathComponent(folder, isDirectory: true)
             let to = target.appendingPathComponent(folder, isDirectory: true)
             let files = (try? fm.contentsOfDirectory(atPath: from.path)) ?? []

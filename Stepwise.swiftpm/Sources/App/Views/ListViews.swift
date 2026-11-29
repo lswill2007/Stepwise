@@ -6,6 +6,8 @@ struct SidebarView: View {
     @EnvironmentObject var store: AppStore
     @Binding var showImport: Bool
     @Binding var showNoteImport: Bool
+    /// 选一份 PDF 直接当笔记（文件选择器放在最外层的页面上，放在左栏上弹不出来）
+    @Binding var showPDFImport: Bool
     @Binding var showSettings: Bool
 
     /// 正在输入名字：新建文件夹、重命名文件夹、题集、笔记或白板
@@ -102,6 +104,7 @@ struct SidebarView: View {
                 } actions: {
                     Button("导入题目") { openImport(notes: false, into: nil) }.buttonStyle(.borderedProminent)
                     Button("导入资料生成笔记") { openImport(notes: true, into: nil) }
+                    Button("导入 PDF 做笔记") { openPDFPicker(into: nil) }
                 }
             }
         }
@@ -112,6 +115,8 @@ struct SidebarView: View {
                     // 新建、导入的东西放到现在选中的东西所在的文件夹
                     Button("导入题目", systemImage: "doc.text") { openImport(notes: false, into: nil) }
                     Button("导入资料生成笔记", systemImage: "doc.richtext") { openImport(notes: true, into: nil) }
+                    // 不经过 AI：PDF 原样当一篇笔记，直接在上面写
+                    Button("导入 PDF 做笔记", systemImage: "doc.text.image") { openPDFPicker(into: nil) }
                     Button("新建白板", systemImage: "rectangle.and.pencil.and.ellipsis") { store.createBoard(in: store.currentFolderID) }
                     Divider()
                     Button("新建文件夹", systemImage: "folder.badge.plus") { startEdit(.newFolder(parent: nil)) }
@@ -256,6 +261,7 @@ struct SidebarView: View {
         }
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .listRowInsets(EdgeInsets(top: 1, leading: 10 + SidebarView.indent(depth), bottom: 1, trailing: 10))
+        .listRowBackground(IndentGuides(depth: depth))
         .draggable(item.dragKey) {
             Label(item.title, systemImage: item.icon).padding(8)
         }
@@ -273,7 +279,14 @@ struct SidebarView: View {
                        deleteSet: { deletingSet = $0 },
                        drop: drop,
                        exportPDF: { pdfRequest = $0 },
-                       importInto: openImport)
+                       importInto: openImport,
+                       importPDF: openPDFPicker)
+    }
+
+    /// 选一份 PDF 直接当笔记；into 为文件夹菜单里点的那个文件夹，nil 时放到现在选中的东西所在的文件夹
+    private func openPDFPicker(into folderID: UUID?) {
+        store.importFolderHint = folderID
+        showPDFImport = true
     }
 
     /// 打开导入页；into 为文件夹菜单里点的那个文件夹，nil 时默认放到现在选中的东西所在的文件夹
@@ -350,13 +363,15 @@ struct SidebarActions {
     let exportPDF: (SidebarView.PDFRequest) -> Void
     /// 导入题目（notes 为 false）或导入资料生成笔记，放到这个文件夹
     let importInto: (_ notes: Bool, _ folder: UUID?) -> Void
+    /// 选一份 PDF 直接当笔记，放到这个文件夹
+    let importPDF: (_ folder: UUID?) -> Void
 }
 
 extension LibraryItem {
     var icon: String {
         switch self {
         case .set: return "doc.text"
-        case .note: return "doc.richtext"
+        case .note(let doc): return doc.pdf == nil ? "doc.richtext" : "doc.text.image"
         case .board: return "rectangle.and.pencil.and.ellipsis"
         }
     }
@@ -398,6 +413,23 @@ extension FolderColor {
         case .pink: return Ink.adaptive(light: (0.84, 0.58, 0.68), dark: (0.80, 0.56, 0.66))
         case .gray: return Ink.adaptive(light: (0.62, 0.63, 0.66), dark: (0.56, 0.57, 0.60))
         }
+    }
+}
+
+/// 层级线：文件夹里的每一行左边，每深一层画一条竖线，正对着上一级文件夹的图标。
+/// 画在行的底上，上下两行的线连成一条，一眼看出哪些东西在哪个文件夹里
+struct IndentGuides: View {
+    let depth: Int
+
+    var body: some View {
+        Canvas { context, size in
+            for level in 0..<min(depth, 6) {
+                // 行左边留白 10，图标在一条里居中的位置是 19
+                let x = 10 + SidebarView.indent(level) + 19
+                context.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: size.height)), with: .color(.secondary.opacity(0.3)))
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -501,6 +533,7 @@ struct FolderBar: View {
         } isTargeted: { targeted = $0 }
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .listRowInsets(EdgeInsets(top: 1, leading: 10 + SidebarView.indent(depth), bottom: 1, trailing: 10))
+        .listRowBackground(IndentGuides(depth: depth))
     }
 
     @ViewBuilder
@@ -508,6 +541,7 @@ struct FolderBar: View {
         Menu {
             Button("导入题目", systemImage: "doc.text") { actions.importInto(false, folder.id) }
             Button("导入资料生成笔记", systemImage: "doc.richtext") { actions.importInto(true, folder.id) }
+            Button("导入 PDF 做笔记", systemImage: "doc.text.image") { actions.importPDF(folder.id) }
             Button("新建白板", systemImage: "rectangle.and.pencil.and.ellipsis") { store.createBoard(in: folder.id) }
             Button("新建子文件夹", systemImage: "folder.badge.plus") { actions.edit(.newFolder(parent: folder.id)) }
         } label: {
@@ -592,6 +626,8 @@ struct NoteRow: View {
                     if store.noteJobs[doc.id] != nil {
                         ProgressView().controlSize(.mini)
                         Text("正在生成…")
+                    } else if let pdf = doc.pdf {
+                        Text("PDF · \(pdf.pages.count) 页")
                     } else {
                         let exercises = doc.blocks.filter { $0.kind == .exercise }.count
                         Text(exercises > 0 ? String(localized: "\(doc.blocks.count) 块 · \(exercises) 道练习") : String(localized: "\(doc.blocks.count) 块"))

@@ -21,6 +21,8 @@ struct LibraryBackup: Codable {
     var notes: [NoteDoc]?
     /// AI 白板（笔迹在 drawings 里，按白板 id）。旧版本的备份没有
     var boards: [Whiteboard]?
+    /// 直接导入当笔记的 PDF 原文件：文件名 → 数据（每一页上的笔迹在 drawings 里，按页的 id）。旧版本的备份没有
+    var pdfs: [String: Data]?
 
     /// notes：要一起导出的笔记，它们的练习题集由调用方放进 sets。
     /// keepEmptyFolders：整个资料库都导出时，空的文件夹也带上，导入后文件夹一个不少
@@ -59,6 +61,12 @@ struct LibraryBackup: Codable {
         for board in boards {
             drawings[board.id.uuidString] = DrawingStore.load(board.id)
         }
+        var pdfs: [String: Data] = [:]
+        for pdf in notes.compactMap(\.pdf) {
+            for page in pdf.pages { drawings[page.id.uuidString] = DrawingStore.load(page.id) }
+            pdfs[pdf.file] = PDFStore.load(pdf.file)
+        }
+        self.pdfs = pdfs.isEmpty ? nil : pdfs
         self.drawings = drawings
     }
 
@@ -217,6 +225,21 @@ extension AppStore {
             }
             if let data = backup.drawings[oldNoteID.uuidString], !DrawingStore.exists(doc.id) {
                 DrawingStore.save(data, for: doc.id)
+            }
+            // 导入的 PDF：副本的每一页换新 id、原文件另存一份（两篇各有各的，删一篇不会把另一篇的文件删掉）
+            if var pdf = doc.pdf {
+                for i in pdf.pages.indices {
+                    let oldID = pdf.pages[i].id
+                    if copy { pdf.pages[i].id = UUID() }
+                    if let data = backup.drawings[oldID.uuidString], !DrawingStore.exists(pdf.pages[i].id) {
+                        DrawingStore.save(data, for: pdf.pages[i].id)
+                    }
+                }
+                if let data = backup.pdfs?[pdf.file], copy || !PDFStore.exists(pdf.file) {
+                    if copy { pdf.file = PDFStore.newName() }
+                    try? PDFStore.save(data, name: pdf.file)
+                }
+                doc.pdf = pdf
             }
             doc.exerciseSetID = setIDMap[doc.exerciseSetID] ?? doc.exerciseSetID
             for i in doc.blocks.indices {

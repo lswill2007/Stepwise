@@ -69,7 +69,7 @@ struct PDFExportView: View {
             if !store.notes.isEmpty {
                 Section {
                     ForEach(store.notes) { doc in
-                        checkRow(doc.title, detail: String(localized: "\(doc.blocks.count) 块"), on: selectedNotes.contains(doc.id)) {
+                        checkRow(doc.title, detail: doc.pdf.map { String(localized: "PDF · \($0.pages.count) 页") } ?? String(localized: "\(doc.blocks.count) 块"), on: selectedNotes.contains(doc.id)) {
                             toggle(&selectedNotes, doc.id)
                         }
                     }
@@ -107,7 +107,7 @@ struct PDFExportView: View {
             } header: {
                 Text("包含")
             } footer: {
-                Text("PDF 按 A4 排版（美国、加拿大用 Letter），文字和公式都是真正的文字，可以选中和搜索。手写作答和手写块以图片放入；笔记页面空白处的涂鸦不导出。")
+                Text("PDF 按 A4 排版（美国、加拿大用 Letter），文字和公式都是真正的文字，可以选中和搜索。手写作答和手写块以图片放入；笔记页面空白处的涂鸦不导出。直接导入的 PDF 笔记不重新排版：原来的每一页连同上面的手写全部导出，接在最后。")
             }
 
             Section {

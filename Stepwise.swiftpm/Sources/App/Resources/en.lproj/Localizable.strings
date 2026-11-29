@@ -700,7 +700,7 @@
 "AI 正在转写手写（%lld/%lld）…" = "AI is transcribing handwriting (%lld/%lld)…";
 "AI 的检查、提示和讲解" = "AI checks, hints and explanations";
 "App 内" = "In the App";
-"PDF 按 A4 排版（美国、加拿大用 Letter），文字和公式都是真正的文字，可以选中和搜索。手写作答和手写块以图片放入；笔记页面空白处的涂鸦不导出。" = "The PDF uses A4 paper (Letter in the US and Canada). Text and formulas are real text you can select and search. Handwritten answers and handwriting blocks are included as images; doodles in the empty areas of a note page are not exported.";
+"PDF 按 A4 排版（美国、加拿大用 Letter），文字和公式都是真正的文字，可以选中和搜索。手写作答和手写块以图片放入；笔记页面空白处的涂鸦不导出。直接导入的 PDF 笔记不重新排版：原来的每一页连同上面的手写全部导出，接在最后。" = "The PDF uses A4 paper (Letter in the US and Canada). Text and formulas are real text you can select and search. Handwritten answers and handwriting blocks are included as images; doodles in the empty areas of a note page are not exported. Imported PDF notes are not re-typeset: every original page is exported with its handwriting, appended at the end.";
 "Stepwise 导出 %@" = "Stepwise Export %@";
 "Stepwise 把题目、笔记、手写笔迹和设置存在“我的 iPad › %@”文件夹里。删除或重新安装 App 后，再选一次“我的 iPad”就能读回原来的数据。" = "Stepwise keeps your questions, notes, handwriting and settings in the “On My iPad › %@” folder. If you delete or reinstall the app, choose “On My iPad” again to get your data back.";
 "%lld 篇笔记、%lld 个题集 · 导出于 %@" = "%lld notes, %lld question sets · exported %@";
@@ -865,3 +865,11 @@
 "清掉重写" = "Clear and rewrite";
 "在这里写字（中文、英文、数字都行），停笔后自动变成文字" = "Write here (Chinese, English or numbers); it turns into text when you stop";
 "没认出来：接着写清楚一点，或者点右上角清掉重写" = "Couldn't read that: keep writing more clearly, or tap the corner button to clear and rewrite";
+"导入 PDF 做笔记" = "Import PDF as Note";
+"正在导入 PDF…" = "Importing PDF…";
+"这个 PDF 加了密码，请先去掉密码再导入。" = "This PDF is password-protected. Remove the password, then import it.";
+"找不到“%@”的 PDF 原文件，没能导出。" = "The original PDF of “%@” is missing, so it couldn't be exported.";
+"正在导出 PDF 的页面和笔迹…" = "Exporting PDF pages and handwriting…";
+"PDF · %lld 页" = "PDF · %lld pages";
+"第 %lld 页" = "Page %lld";
+"找不到这篇笔记的 PDF 原文件（可能还没从 iCloud 下载完）。写过的笔迹还在。" = "The original PDF of this note is missing (it may still be downloading from iCloud). Your handwriting is kept.";

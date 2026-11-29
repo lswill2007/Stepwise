@@ -520,7 +520,8 @@ struct ExportView: View {
                                     .foregroundStyle(selectedNotes.contains(doc.id) ? Color.accentColor : Color.secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(doc.title).foregroundStyle(.primary)
-                                    Text("\(doc.blocks.count) 块 · \(doc.blocks.filter { $0.kind == .exercise }.count) 道练习")
+                                    Text(doc.pdf.map { String(localized: "PDF · \($0.pages.count) 页") }
+                                         ?? String(localized: "\(doc.blocks.count) 块 · \(doc.blocks.filter { $0.kind == .exercise }.count) 道练习"))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }

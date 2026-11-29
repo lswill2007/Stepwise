@@ -2257,6 +2257,8 @@ struct InkPalette: View {
     var lassoTitle: String = L("移动")
     /// 一直展开：不能收起，写字时也不缩小（白板）
     var alwaysOpen = false
+    /// 有没有“圈出来问”。直接导入的 PDF 笔记只有笔、荧光笔、橡皮、移动这些基础工具
+    var allowsAsk = true
     /// 手动收起（记住）；shrunk 是开始书写时自动缩小（临时的，下次打开还是展开）
     @AppStorage("inkPaletteCollapsed") private var collapsed = false
     @State private var shrunk = false
@@ -2346,7 +2348,7 @@ struct InkPalette: View {
             compactTool(.marker, title: L("荧光笔"))
             compactTool(.eraser, title: L("橡皮"))
             compactTool(.lasso, title: lassoTitle)
-            compactTool(.ask, title: L("圈出来问"))
+            if allowsAsk { compactTool(.ask, title: L("圈出来问")) }
             Divider().frame(height: 24).padding(.horizontal, 4)
             compactIcon("arrow.uturn.backward", L("撤销")) { tools.undo() }
             compactIcon("arrow.uturn.forward", L("重做")) { tools.redo() }
@@ -2426,7 +2428,7 @@ struct InkPalette: View {
             toolButton(.marker, title: L("荧光笔"), label: labels)
             toolButton(.eraser, title: L("橡皮"), label: labels)
             toolButton(.lasso, title: lassoTitle, label: labels)
-            toolButton(.ask, title: L("圈出来问"), label: labels)
+            if allowsAsk { toolButton(.ask, title: L("圈出来问"), label: labels) }
 
             Divider().frame(height: 30).padding(.horizontal, labels ? 4 : 2)
 
@@ -2722,6 +2724,7 @@ struct InkPalette: View {
     @ObservedObject var tools: InkTools
     var lassoTitle: String = ""
     var alwaysOpen = false
+    var allowsAsk = true
     var body: some View { EmptyView() }
 }
 

@@ -103,6 +103,32 @@ enum ImageStore {
     }
 }
 
+/// 直接导入当笔记的 PDF 原文件，单独存成文件，笔记里只记文件名。
+enum PDFStore {
+    /// 在数据根目录下（见 DataLocation），换了储存位置就跟着换
+    static var directory: URL { DataLocation.pdfsDirectory }
+
+    static func newName() -> String { UUID().uuidString + ".pdf" }
+
+    static func save(_ data: Data, name: String) throws {
+        try DataLocation.write(data, to: directory.appendingPathComponent(name))
+    }
+
+    static func load(_ name: String) -> Data? {
+        let url = directory.appendingPathComponent(name)
+        guard DataLocation.exists(url) else { return nil }
+        return try? DataLocation.read(url)
+    }
+
+    static func exists(_ name: String) -> Bool {
+        DataLocation.exists(directory.appendingPathComponent(name))
+    }
+
+    static func delete(_ name: String) {
+        DataLocation.remove(directory.appendingPathComponent(name))
+    }
+}
+
 /// 只用 ImageIO / CoreGraphics，iPad 和 Mac 通用。
 enum ImageUtil {
     static func cgImage(from data: Data) -> CGImage? {

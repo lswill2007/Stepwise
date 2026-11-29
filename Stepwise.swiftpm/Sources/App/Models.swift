@@ -292,12 +292,37 @@ struct NoteDoc: Codable, Identifiable, Equatable {
     /// 写画过的笔记字体不能换：换了字每行排的字数就变了，涂鸦、圈出来问的位置会和文字对不上
     var bodyFont: String?
 
+    /// 直接导入的 PDF：原样一页一页摆出来，在上面手写。这种笔记没有 blocks，也没有 AI 的功能（旧数据没有）
+    var pdf: NotePDF?
+
     static let legacyPaperWidth: Double = 460
     static let currentPaperWidth: Double = 540
     static let currentBodyFont = "song"
     var paper: Double { paperWidth ?? Self.legacyPaperWidth }
     /// 这篇笔记的文字按哪种样子排
     var textTone: RichTone { paperWidth == nil ? .legacy : (bodyFont == nil ? .sans : .normal) }
+}
+
+/// 直接导入的 PDF 笔记：原文件存在 pdfs 目录里，每一页上的笔迹按页的 id 存（DrawingStore）
+struct NotePDF: Codable, Equatable {
+    struct Page: Codable, Identifiable, Equatable {
+        var id = UUID()
+        /// 这一页的宽、高（PDF 的点，已经按页面的旋转摆正）
+        var width: Double
+        var height: Double
+    }
+
+    /// pdfs 目录里的文件名
+    var file: String
+    var pages: [Page]
+
+    /// 每一页都按这个宽度当作一张纸，笔迹记的是这张纸上的坐标；显示时整张纸缩放到页面上，
+    /// 页面变宽变窄，笔迹和 PDF 上的字都对得上
+    static let paperWidth: Double = 720
+
+    static func paperHeight(_ page: Page) -> Double {
+        page.width > 0 ? paperWidth * page.height / page.width : paperWidth * 1.414
+    }
 }
 
 /// 笔记页边的一条批注：用笔圈住一段，问一句，AI 的回答像小字写在页边

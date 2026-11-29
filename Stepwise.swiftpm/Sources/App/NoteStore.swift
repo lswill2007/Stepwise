@@ -92,6 +92,11 @@ extension AppStore {
             deleteSet(doc.exerciseSetID)
             // 每一块上的涂鸦，和整页空白处的涂鸦
             DrawingStore.delete(doc.blocks.map(\.id) + [id])
+            // 导入的 PDF：每一页上的笔迹和原文件
+            if let pdf = doc.pdf {
+                DrawingStore.delete(pdf.pages.map(\.id))
+                PDFStore.delete(pdf.file)
+            }
         }
         notes.removeAll { $0.id == id }
         ReadingPosition.forget([id])

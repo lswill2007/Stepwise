@@ -138,6 +138,8 @@ private struct LibraryCard: View {
             let start = set.questions.firstIndex { $0.id == saved?.item } ?? 0
             PagePreview(id: item.id, text: PagePreview.join(set.questions[start...].prefix(4).map { "**\($0.label).** " + $0.content }),
                         icon: item.icon)
+        case .note(let doc) where doc.pdf != nil:
+            PDFNoteThumbnail(doc: doc)
         case .note(let doc):
             // 从上次看到的那一块排起
             let saved = ReadingPosition.load(doc.id)

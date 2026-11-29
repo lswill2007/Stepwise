@@ -80,7 +80,8 @@ extension AppStore {
         let folderID: UUID?
         if let noteID = set.noteID { folderID = note(noteID)?.folderID } else { folderID = set.folderID }
         let actual = folder(folderID) == nil ? nil : folderID
-        return notes.filter { (folder($0.folderID) == nil ? nil : $0.folderID) == actual }
+        // 直接导入的 PDF 笔记没有文字，不参与
+        return notes.filter { $0.pdf == nil && (folder($0.folderID) == nil ? nil : $0.folderID) == actual }
     }
 
     /// 做错或者要提示时：在同一个文件夹的笔记里找关联度很高的知识点，找到了就在题目下面引导去看
