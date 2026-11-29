@@ -181,6 +181,8 @@ final class PadCanvasView: PKCanvasView {
         // 换完笔迹 PencilKit 还没重画好就又落笔了：这时才把垫着的截图露出来（见 coverWhileRedrawing）
         watcher.onTouchDown = { [weak self] in
             guard let self, self.touchWatcher.isDown, self.awaitingRender else { return }
+            // 橡皮擦：截图里还有要擦的字，露出来的话擦掉的字在画布下面还看得见，拿掉
+            if self.tool is PKEraserTool { self.removeRedrawCover(); return }
             self.redrawCovers.forEach { $0.isHidden = false }
         }
         watcher.onAllLifted = { [weak self] in
@@ -214,6 +216,8 @@ final class PadCanvasView: PKCanvasView {
         super.didMoveToWindow()
         syncTouchWatcher()
         blockScribbleInSubtree()
+        // 画布从页面上拿掉了：垫着的截图一起拿掉，不留在原来的地方
+        if window == nil { removeRedrawCover() }
     }
 
     /// 系统决定这一笔归不归“随手写”时，会先做一次命中测试，只问命中的那一层视图：命中的是谁就给谁挂上“不让”
@@ -500,6 +504,53 @@ final class PadCanvasView: PKCanvasView {
         coverOffset = contentOffset
         coverZoom = zoomScale
         armCoverDeadline()
+        // 不管怎样都不一直垫着：万一画布以为笔一直没抬起来（见 armCoverDeadline），截图就留在纸上，
+        // 里面的字是画上去的图，橡皮擦不到、“擦掉全部”也擦不掉
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.coverLifetime) { [weak self, weak cover] in
+            guard let cover else { return }
+            cover.removeFromSuperview()
+            guard let self else { return }
+            self.redrawCovers.removeAll { $0 === cover }
+            if self.redrawCovers.isEmpty { self.removeRedrawCover() }
+        }
+    }
+
+    /// 垫着的截图最多留这么久
+    private static let coverLifetime: CFTimeInterval = 4
+
+    // MARK: 擦过以后不留影子
+    //
+    // 用橡皮擦过以后，纸上还留着擦掉的字淡淡的影子，再擦也擦不到（笔迹里已经没有它了）：
+    // 留在屏幕上的不是笔迹，是垫在下面的截图，或者 PencilKit 没重画的那一块。
+    // 所以橡皮擦一落下就拿掉垫着的截图；擦完、笔停下来以后，再逼 PencilKit 把整块画布照着现在的笔迹重画一遍
+
+    /// 橡皮擦落在这块画布上、正在擦
+    func erasing() {
+        if !redrawCovers.isEmpty { removeRedrawCover() }
+    }
+
+    private var redrawAfterErasingQueued = false
+
+    /// 橡皮擦这一下擦完了：等笔停下来，照着现在的笔迹重画一遍
+    func erasingEnded() {
+        guard !redrawAfterErasingQueued else { return }
+        redrawAfterErasingQueued = true
+        whenSettled { [weak self] in
+            guard let self else { return }
+            self.redrawAfterErasingQueued = false
+            guard self.window != nil, self.pendingDrawing == nil else { return }
+            self.removeRedrawCover()
+            let current = self.drawing
+            if current.strokes.isEmpty {
+                // 空的换成空的 PencilKit 可能当成没变：中间先放一笔看不见的
+                self.isRefreshing = true
+                self.drawing = Self.invisibleDot
+                self.drawing = current
+                self.isRefreshing = false
+            } else {
+                self.refreshRendering()
+            }
+        }
     }
 
     /// 截图上 changed 这一块（纸的坐标）挖掉，放上照着新笔迹画的这一块
@@ -1173,6 +1224,9 @@ final class HandwritingModel: ObservableObject {
     var strokeCount: Int { drawing.strokes.count }
     /// 当前显示在屏幕上的画布
     weak var canvas: PadCanvasView?
+    /// 第几块画布。“擦掉全部”以后加一：页面把旧画布整块拿掉、换一块新的（用的地方挂 .id）。
+    /// 旧画布上不管还留着什么（PencilKit 没重画的字、垫着的截图），都跟着旧画布一起没了
+    @Published private(set) var canvasGeneration = 0
     /// 挂过这份笔迹的所有画布。SwiftUI 重建视图时，旧画布可能还在屏幕上留一会儿，同时有两块画布挂着同一份笔迹：
     /// 擦掉全部只擦 canvas 那一块的话，另一块上的字还在，在它上面再写一笔，擦掉的字就跟着回来了
     private let attachedCanvases = NSHashTable<PadCanvasView>.weakObjects()
@@ -1401,6 +1455,7 @@ final class HandwritingModel: ObservableObject {
         for other in attachedCanvases.allObjects where other !== canvas && other.inkOwner === self {
             other.eraseAll()
         }
+        canvasGeneration += 1
         saveNow()
     }
 
@@ -1556,6 +1611,14 @@ struct NotebookCanvas: UIViewRepresentable {
             if [.began, .changed, .ended].contains(gesture.state) { model.tools.writingBegan.send() }
             // 写字时推迟的加长，这一笔写完再补上
             if [.ended, .cancelled, .failed].contains(gesture.state) { model.strokeEnded() }
+            // 橡皮擦：垫着的截图拿掉；擦完等笔停下来把画布重画一遍，不留擦掉的字的影子
+            if let pad = model.canvas, pad.tool is PKEraserTool {
+                switch gesture.state {
+                case .began, .changed: pad.erasing()
+                case .ended, .cancelled, .failed: pad.erasing(); pad.erasingEnded()
+                default: break
+                }
+            }
             // 橡皮擦经过的地方，别的画布上的笔迹也擦掉
             if model.canvas?.tool is PKEraserTool || model.tools.eraserRelay.isErasing {
                 model.tools.eraserRelay.track(gesture, from: model, tools: model.tools)
@@ -2624,6 +2687,7 @@ final class HandwritingModel: ObservableObject {
     let tools: InkTools
     static let isAvailable = false
     var pencilOnly = false
+    let canvasGeneration = 0
     var strokeCount: Int { 0 }
     var onDrawingChanged: (() -> Void)?
     init(questionID: UUID?, tools: InkTools) { self.tools = tools }

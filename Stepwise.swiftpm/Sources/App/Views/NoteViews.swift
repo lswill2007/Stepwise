@@ -845,7 +845,7 @@ struct NoteDocView: View {
                 if !collapsed {
                     ForEach(questions) { q in
                         QuestionBlock(setID: doc.exerciseSetID, qID: q.id, model: ink.model(for: q.id),
-                                      wide: wide, mistakeMode: false, nextID: nil)
+                                      wide: wide, mistakeMode: false, nextID: nil, inCard: true)
                     }
                 }
             }
