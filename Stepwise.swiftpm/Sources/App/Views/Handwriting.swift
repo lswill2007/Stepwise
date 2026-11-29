@@ -621,7 +621,7 @@ final class PadCanvasView: PKCanvasView {
     /// 画布在屏幕上且有了实际尺寸后再放入恢复的笔迹
     override func layoutSubviews() {
         // 画布大出文字的那一圈也要画得出来：PencilKit 只画内容范围里的笔迹
-        if overflow > 0, contentSize != bounds.size { contentSize = bounds.size }
+        if overflow > 0 || fillsBounds, contentSize != bounds.size { contentSize = bounds.size }
         super.layoutSubviews()
         // 画布滚动、缩放了：垫着的截图对不上了，拿掉。
         // 只是挪了位置、变宽变窄（收起拉出栏以后页面重排）：笔迹按画布左上角算，截图跟着左上角挪过去接着垫着，
@@ -670,6 +670,8 @@ final class PadCanvasView: PKCanvasView {
     /// PencilKit 画不出坐标为负的笔迹，所以画布上的坐标比纸的坐标（文字左上角为原点）多出这么多；
     /// 存下的、圈出来问的位置都还是纸的坐标，进出画布时用 paperDrawing 换算
     var overflow: CGFloat = 0
+    /// 画布用自己的缩放显示一整张纸（PDF 笔记的一页）：内容就是画布这么大，不滚动
+    var fillsBounds = false
 
     private var toPaper: CGAffineTransform { CGAffineTransform(translationX: -overflow, y: -overflow) }
     private var toCanvas: CGAffineTransform { CGAffineTransform(translationX: overflow, y: overflow) }
@@ -2191,6 +2193,59 @@ final class PageInkContainer: UIView {
     }
 }
 
+/// PDF 笔记一页上的画布：和这一页在屏幕上一样大，用画布自己的缩放把纸（笔迹的坐标）铺满。
+/// 页面放大缩小时改的是画布的缩放，不是把画好的图拉大：放大以后笔迹照样清楚，粗细跟着页面一起变大
+struct PDFPageCanvas: UIViewRepresentable {
+    @ObservedObject var model: HandwritingModel
+    @ObservedObject var tools: InkTools
+    /// 纸缩放到屏幕上的比例
+    let scale: CGFloat
+
+    func makeUIView(context: Context) -> PadCanvasView {
+        let canvas = PadCanvasView()
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.overrideUserInterfaceStyle = .light
+        canvas.isScrollEnabled = false
+        canvas.pinchGestureRecognizer?.isEnabled = false
+        canvas.showsVerticalScrollIndicator = false
+        canvas.showsHorizontalScrollIndicator = false
+        canvas.contentInsetAdjustmentBehavior = .never
+        canvas.minimumZoomScale = 0.05
+        canvas.maximumZoomScale = 16
+        canvas.fillsBounds = true
+        canvas.delegate = context.coordinator
+        let pencil = UIPencilInteraction()
+        pencil.delegate = context.coordinator
+        canvas.addInteraction(pencil)
+        canvas.drawingGestureRecognizer.addTarget(context.coordinator, action: #selector(NotebookCanvas.Coordinator.drawingGesture(_:)))
+        apply(to: canvas, coordinator: context.coordinator)
+        model.attach(canvas)
+        return canvas
+    }
+
+    func updateUIView(_ uiView: PadCanvasView, context: Context) {
+        apply(to: uiView, coordinator: context.coordinator)
+        if model.canvas !== uiView { model.attach(uiView) } else { model.applyTools() }
+    }
+
+    private func apply(to canvas: PadCanvasView, coordinator: Coordinator) {
+        guard scale > 0, abs(canvas.zoomScale - scale) > 0.0001 else { return }
+        canvas.zoomScale = scale
+        // 缩放变了 PencilKit 不一定重画：等缩放停下来放回一次笔迹逼它重画
+        coordinator.pendingRefresh?.cancel()
+        let work = DispatchWorkItem { [weak canvas] in canvas?.refreshRendering() }
+        coordinator.pendingRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    final class Coordinator: NotebookCanvas.Coordinator {
+        var pendingRefresh: DispatchWorkItem?
+    }
+}
+
 /// 整页涂鸦的画布：盖在笔记页看得见的那一块上，不接收触摸
 struct PageInkCanvas: UIViewRepresentable {
     @ObservedObject var model: HandwritingModel
@@ -2717,6 +2772,13 @@ struct NotebookCanvas: View {
     @ObservedObject var tools: InkTools
     var host: InkHost?
     var overflow: CGFloat = 0
+    var body: some View { Color.clear }
+}
+
+struct PDFPageCanvas: View {
+    @ObservedObject var model: HandwritingModel
+    @ObservedObject var tools: InkTools
+    let scale: CGFloat
     var body: some View { Color.clear }
 }
 

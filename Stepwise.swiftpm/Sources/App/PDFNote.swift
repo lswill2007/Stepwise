@@ -89,6 +89,16 @@ final class PDFPageSource: @unchecked Sendable {
         }
     }
 
+    /// 放大以后一小块一小块画页面用的文档（Core Graphics 的，可以几个线程同时画）
+    func tileDocument() async -> CGPDFDocument? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let document = PDFStore.load(self.file).flatMap { CGDataProvider(data: $0 as CFData) }.flatMap { CGPDFDocument($0) }
+                continuation.resume(returning: document)
+            }
+        }
+    }
+
     /// 把第 index 页画成宽 pixelWidth 像素的图（白底）
     func image(page index: Int, pixelWidth: Int) async -> CGImage? {
         await withCheckedContinuation { continuation in

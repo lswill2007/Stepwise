@@ -873,3 +873,4 @@
 "PDF · %lld 页" = "PDF · %lld pages";
 "第 %lld 页" = "Page %lld";
 "找不到这篇笔记的 PDF 原文件（可能还没从 iCloud 下载完）。写过的笔迹还在。" = "The original PDF of this note is missing (it may still be downloading from iCloud). Your handwriting is kept.";
+"恢复原来的大小" = "Reset zoom";
