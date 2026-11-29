@@ -271,7 +271,13 @@ struct SidebarView: View {
     }
 
     /// 每深一层往右缩进多少
-    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, 6)) * 14 }
+    static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, 6)) * indentStep }
+
+    /// 每深一层缩进这么多：层级线画在上一级图标下面，这一层的行（选中时的灰底）从线右边 6 点开始，
+    /// 图标离线 15 点左右——灰底不压线，图标也不贴着线
+    static let indentStep: CGFloat = 20
+    /// 层级线在上一级那一行里的位置（从那一行的左边算起）：图标中间偏左一点
+    static let guideOffset: CGFloat = 14
 
     private var actions: SidebarActions {
         SidebarActions(edit: startEdit, deleteFolder: { deletingFolder = $0 },
@@ -424,8 +430,8 @@ struct IndentGuides: View {
     var body: some View {
         Canvas { context, size in
             for level in 0..<min(depth, 6) {
-                // 行左边留白 10，图标在一条里居中的位置是 19
-                let x = 10 + SidebarView.indent(level) + 19
+                // 行左边留白 10
+                let x = 10 + SidebarView.indent(level) + SidebarView.guideOffset
                 context.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: size.height)), with: .color(.secondary.opacity(0.3)))
             }
         }
