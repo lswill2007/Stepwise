@@ -572,27 +572,73 @@ enum MathTemplate {
         .replace(/\$([^$\n]+?)\$/g, function (m, t) { return put(t, false); })
         // 最后处理没有包在 $ 里的 \begin{...}\end{...}（行内公式里的矩阵等已在上一步取走）
         .replace(/\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g, function (m) { return put(m, true); });
+      // <center>…</center>：里面的表格、段落在页面上居中；<left>…</left> 靠左（和不写一样）。标签各占一行，下面按行认
+      src = src.replace(/[ \t]*<(\/?)(center|left)>[ \t]*/gi, "\n<$1$2>\n");
       src = esc(src);
+      // 有合并单元格的表格用 HTML 写（<table><tr><td colspan rowspan align>）：只放行这几个标签和属性，其余照旧当文字
+      var tables = [];
+      src = src.replace(/&lt;table&gt;([\s\S]*?)&lt;\/table&gt;/gi, function (m, inner) {
+        var h = inner.replace(/\s*\n\s*/g, "")
+          .replace(/&lt;br\s*\/?&gt;/gi, "<br>")
+          .replace(/&lt;\/(tr|td|th)&gt;/gi, function (m, t) { return "</" + t.toLowerCase() + ">"; })
+          .replace(/&lt;(tr|td|th)((?:\s+[a-z]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>&]+))*)\s*&gt;/gi, function (m, t, attrs) {
+            var x = "<" + t.toLowerCase(), a;
+            if ((a = attrs.match(/colspan\s*=\s*["']?(\d{1,2})/i))) x += ' colspan="' + a[1] + '"';
+            if ((a = attrs.match(/rowspan\s*=\s*["']?(\d{1,2})/i))) x += ' rowspan="' + a[1] + '"';
+            if ((a = attrs.match(/align\s*=\s*["']?(left|center|right)/i))) x += ' class="' + a[1].charAt(0).toLowerCase() + '"';
+            return x + ">";
+          });
+        tables.push(inline(h));
+        return "\n\u0006" + (tables.length - 1) + "\u0006\n";
+      });
 
-      var lines = src.split("\n"), out = [], para = [], list = null;
-      function flushPara() { if (para.length) { out.push("<p>" + para.map(inline).join("<br>") + "</p>"); para = []; } }
+      var lines = src.split("\n"), out = [], para = [], list = null, center = false, copied = false;
+      function flushPara() { if (para.length) { out.push((center ? '<p class="ctr">' : "<p>") + para.map(inline).join("<br>") + "</p>"); para = []; } }
       function flushList() { if (list) { out.push("<ul>" + list.map(function (x) { return "<li>" + inline(x) + "</li>"; }).join("") + "</ul>"); list = null; } }
-      function cells(row) { return row.replace(/^\||\|$/g, "").split("|").map(function (c) { return inline(c.trim()); }); }
+      // 表格的一行拆成格子：\| 是格子里的竖线，<br> 是格子里换行
+      function cells(row) {
+        return row.replace(/\\\|/g, "\u0005").replace(/^\||\|$/g, "").split("|").map(function (c) {
+          return inline(c.trim().replace(/\u0005/g, "|")).replace(/&lt;br\s*\/?&gt;/gi, "<br>");
+        });
+      }
+      // <center> / <left> 里的表格是从原题照录的（src）：第一行不自动加粗加底色，原表加粗的格子才加粗
+      function tableOpen() { return center ? '<table class="ctr src">' : copied ? '<table class="src">' : "<table>"; }
+      // 分隔行（|:---|:---:|---:|）：只有横线、冒号、竖线，至少一条竖线
+      var SEP = /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/;
+      // 每一列的对齐：:---: 居中，---: 靠右，:--- 靠左，没写冒号的不指定
+      function aligns(row) {
+        return row.trim().replace(/^\||\|$/g, "").split("|").map(function (c) {
+          c = c.trim();
+          var l = c.charAt(0) === ":", r = c.length > 1 && c.charAt(c.length - 1) === ":";
+          return l && r ? "c" : r ? "r" : l ? "l" : "";
+        });
+      }
 
       for (var i = 0; i < lines.length; i++) {
         var line = lines[i], t = line.trim(), m;
         if (!t) { flushPara(); flushList(); continue; }
+        if ((m = t.match(/^&lt;(\/?)(center|left)&gt;$/i))) { flushPara(); flushList(); copied = !m[1]; center = copied && m[2].toLowerCase() === "center"; continue; }
         if (/^\u0001\d+\u0001$/.test(t)) { flushPara(); flushList(); out.push(t); continue; }
+        if ((m = t.match(/^\u0006(\d+)\u0006$/))) { flushPara(); flushList(); out.push(tableOpen() + tables[m[1]] + "</table>"); continue; }
         if ((m = t.match(/^#{1,6}\s+(.*)$/))) { flushPara(); flushList(); out.push("<h4>" + inline(m[1]) + "</h4>"); continue; }
         if (/^(-{3,}|\*{3,})$/.test(t)) { flushPara(); flushList(); out.push("<hr>"); continue; }
-        if (t.charAt(0) === "|" && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+        if (t.charAt(0) === "|" && i + 1 < lines.length && SEP.test(lines[i + 1])) {
           flushPara(); flushList();
-          var head = cells(t), body = [];
+          var head = cells(t), al = aligns(lines[i + 1]), body = [];
           i += 2;
           while (i < lines.length && lines[i].trim().charAt(0) === "|") { body.push(cells(lines[i].trim())); i++; }
           i--;
-          var h = "<table><tr>" + head.map(function (c) { return "<th>" + c + "</th>"; }).join("") + "</tr>";
-          body.forEach(function (r) { h += "<tr>" + r.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>"; });
+          var cols = Math.max(head.length, al.length);
+          body.forEach(function (r) { cols = Math.max(cols, r.length); });
+          var row = function (r, tag) {
+            var x = "<tr>";
+            for (var k = 0; k < cols; k++) x += "<" + tag + (al[k] ? ' class="' + al[k] + '"' : "") + ">" + (r[k] || "") + "</" + tag + ">";
+            return x + "</tr>";
+          };
+          // 表头行全空：原表没有表头（试卷上横排的数据表），不画表头行
+          var h = tableOpen();
+          if (head.some(function (c) { return c !== ""; })) h += row(head, "th");
+          body.forEach(function (r) { h += row(r, "td"); });
           out.push(h + "</table>");
           continue;
         }
@@ -658,6 +704,14 @@ enum MathTemplate {
     table{border-collapse:collapse;margin:.4em 0 .7em;display:block;overflow-x:auto;max-width:100%}
     th,td{border:1px solid rgba(127,127,127,.35);padding:.3em .65em;text-align:left}
     th{background:rgba(127,127,127,.1);font-weight:600}
+    th.c,td.c{text-align:center}
+    th.r,td.r{text-align:right}
+    th.l,td.l{text-align:left}
+    /* <center> 里的表格、段落在页面上居中 */
+    table.ctr{width:-webkit-fit-content;width:fit-content;margin-left:auto;margin-right:auto}
+    p.ctr{text-align:center}
+    /* 从原题照录的表格：表头行和别的行一样，不自动加粗加底色 */
+    table.src th{background:none;font-weight:inherit}
     hr{border:none;border-top:1px solid rgba(127,127,127,.3);margin:.9em 0}
     .katex{font-size:1.12em}
     .katex .base{margin:.2em 0}

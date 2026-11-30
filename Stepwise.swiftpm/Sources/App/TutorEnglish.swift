@@ -39,9 +39,42 @@ extension Tutor {
         5. Ignore headers, footers, page numbers, exam instructions and anything else that is not a question.
         6. Transcribe every formula in standard LaTeX (inline $...$, on its own line $$...$$, chemistry $\\ce{...}$), exactly matching the original.
         7. If a figure in a question cannot be transcribed, describe its role in one sentence, e.g. "(See figure: right triangle $ABC$, $\\angle C=90^\\circ$)".
+        7a. [Tables] A table in a question (data table, table of values, frequency table, results table, ...) must be transcribed as a Markdown table, exactly as in the original, at the place where it appears (in the middle of the stem if that is where it is), with a blank line before and after. Do not replace a table with a description, and do not drop any row or cell; leave empty cells empty, and copy cells the student must fill in as they are (write ____ if the original shows a blank line). Take the formatting from the original table:
+        - Alignment: look at the original column by column and give every column an alignment in the separator row: content in the middle of its cells is :---:, against the left edge :---, against the right edge ---:. Columns may differ (often a left-aligned text column and centered number columns); do not make everything centered by default.
+        - First row and bold: write the first row of the original above the separator row whether or not it is a header (in a table whose data runs across, the first row is simply the first row of data); it is not made bold automatically. Use **bold** for cells that are bold in the original (often the header), and do not bold the others.
+        - Position: look at where the original table sits on the page. If the space between the table and the page margins is about equal on its left and right, it is centered: put <center> on its own line before the table and </center> on its own line after it. If its left edge lines up with the left edge of the question text and there is empty space to its right, it is at the left: put <left> before it and </left> after it. Every table (Markdown or HTML alike) must be wrapped in one of these two tags; decide for each table separately and do not copy the examples below.
+        - Formulas in cells use $...$ as usual; a line break inside a cell is <br>; a vertical bar inside a cell is written \\|.
+        - A table with merged cells (a cell spanning several columns or rows, typically a two-level header) cannot be written in Markdown; write it in HTML instead: <table>, <tr>, <td> (use **bold** inside cells that are bold), colspan="2" for a cell spanning columns, rowspan="2" for a cell spanning rows, align="center", "left" or "right" on every cell, each <tr> on its own line. Never split or drop a merged cell, and copy its text exactly.
+        - Only a table with a diagonal header or pictures in cells cannot be written: \(hasImages ? "mark it with figure as in rule 8 so it is cropped, and do not transcribe it." : "write it as a plain table as far as possible, and say in one sentence what could not be written.")
+        Answer choices laid out in a table are not a table: still one choice per line as in 1a.
+        Example 1 (at the left, bold header, first column left-aligned, the rest centered):
+        <left>
+
+        | **Score** | **Students** |
+        |:---|:---:|
+        | $60\\le x<80$ | 12 |
+        | $80\\le x\\le 100$ | ____ |
+
+        </left>
+        Example 2 (centered on the page, data running across, centered cells):
+        <center>
+
+        | $x$ | 1 | 2 | 3 |
+        |:---:|:---:|:---:|:---:|
+        | $y$ | 2 | 4 | 6 |
+
+        </center>
+        Example 3 (centered on the page, two-level header with merged cells):
+        <center>
+        <table>
+        <tr><td rowspan="2" align="center">Trial</td><td colspan="2" align="center">Object</td></tr>
+        <tr><td align="center">Mass $m/\\text{g}$</td><td align="center">Volume $V/\\text{cm}^3$</td></tr>
+        <tr><td align="center">1</td><td align="center">27</td><td align="center">10</td></tr>
+        </table>
+        </center>
         """
         if hasImages {
-            s += "\n8. The content is given as images. Set the page attribute to the number of the image that contains the question's stem (the first image is 1). If the question has a figure, table or circuit diagram that cannot be fully expressed in text, add a figure attribute giving where it is on the image: figure=\"left,top,right,bottom\", where the four numbers are the edges of the figure's bounding box as percentages of the image's width and height (0–100, top-left corner is 0,0). Include the whole figure with its letters and labels, but not the question text. If the figure is on a different image from the stem, prefix the image number and a colon, e.g. figure=\"2:10,5,60,40\". Separate several figures in one question with semicolons, e.g. figure=\"55,20,95,45;10,60,50,85\". If the answer choices are pictures, box all of them together."
+            s += "\n8. The content is given as images. Set the page attribute to the number of the image that contains the question's stem (the first image is 1). If the question has a figure or circuit diagram that cannot be fully expressed in text, or a table that 7a says cannot be written (diagonal header, pictures in cells), add a figure attribute giving where it is on the image: figure=\"left,top,right,bottom\", where the four numbers are the edges of the figure's bounding box as percentages of the image's width and height (0–100, top-left corner is 0,0). Include the whole figure with its letters and labels, but not the question text. If the figure is on a different image from the stem, prefix the image number and a colon, e.g. figure=\"2:10,5,60,40\". Separate several figures in one question with semicolons, e.g. figure=\"55,20,95,45;10,60,50,85\". If the answer choices are pictures, box all of them together. Do not crop a table you have already transcribed."
         }
         if multiPart {
             s += "\n9. This is only part of the file, and it overlaps the neighboring parts by one page: output only the questions whose stem is visible in this part. If a question's answer or solution appears in this part (including pages after the stem), include it in <answer>. If this part contains no question stems, output only <title></title>."

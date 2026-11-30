@@ -522,6 +522,12 @@ struct PDFDocumentBuilder {
         table{border-collapse:collapse;margin:.4em 0 .7em;max-width:100%}
         th,td{border:.75px solid #b8b8be;padding:.25em .6em;text-align:left;vertical-align:top}
         th{background:#f2f2f4;font-weight:600}
+        th.c,td.c{text-align:center}
+        th.r,td.r{text-align:right}
+        th.l,td.l{text-align:left}
+        table.ctr{margin-left:auto;margin-right:auto}
+        p.ctr{text-align:center}
+        table.src th{background:none;font-weight:inherit}
         tr{break-inside:avoid}
         hr{border:none;border-top:.75px solid #c7c7cc;margin:.9em 0}
         blockquote{margin:0 0 .5em;padding:.1em 0 .1em .8em;border-left:2px solid #c7c7cc;color:#48484a}
