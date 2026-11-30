@@ -191,6 +191,8 @@ struct NoteImportView: View {
             }
             .onChange(of: photoItems) { loadPhotos() }
         }
+        // 点到外面、往下拖都不关：只有按“取消”才退出
+        .interactiveDismissDisabled()
     }
 
     private var currentMaterial: ImportedMaterial? {

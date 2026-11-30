@@ -197,7 +197,8 @@ struct ImportView: View {
             }
             #endif
         }
-        .interactiveDismissDisabled(working)
+        // 点到外面、往下拖都不关：只有按“取消”才退出（选好的文件、贴好的文字不会一碰就没了）
+        .interactiveDismissDisabled()
     }
 
     private var currentMaterial: ImportedMaterial? {
