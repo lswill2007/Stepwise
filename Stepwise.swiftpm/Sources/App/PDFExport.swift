@@ -476,7 +476,9 @@ struct PDFDocumentBuilder {
         let sourcesJSON = (try? JSONSerialization.data(withJSONObject: sources)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         // 在 <script> 里：避免原文里的 </script> 提前结束脚本
         let safeJSON = sourcesJSON.replacingOccurrences(of: "</", with: "<\\/")
-        let cjk = UILanguage.isTraditional ? "\"PingFang HK\",\"PingFang TC\",\"PingFang SC\"" : "\"PingFang SC\",\"PingFang TC\""
+        var cjk = UILanguage.isTraditional ? "\"PingFang HK\",\"PingFang TC\",\"PingFang SC\"" : "\"PingFang SC\",\"PingFang TC\""
+        // 韩语：没用试卷字体时韩文用系统的韩文黑体（用试卷字体时 serifStack 里已经排了韩文明朝体）
+        if ExamFont.usesKorean { cjk = "\"Apple SD Gothic Neo\"," + cjk }
         // 正文和 App 里一样用试卷字体（宋体 + Times New Roman）；字体没放进网页目录时照旧用系统字体
         let serif = MathAssets.pageURL != nil && MathAssets.serif
         let fontFaces = serif ? ExamFont.fontFaceCSS : ""
@@ -484,7 +486,7 @@ struct PDFDocumentBuilder {
         let katexBase = MathAssets.pageURL == nil ? "https://cdn.jsdelivr.net/npm/katex@\(KatexAssets.version)/dist/" : ""
         return """
         <!doctype html>
-        <html lang="\(UILanguage.isEnglish ? "en" : (UILanguage.isTraditional ? "zh-Hant" : "zh-Hans"))"><head>
+        <html lang="\(UILanguage.isKorean ? "ko" : UILanguage.isEnglish ? "en" : (UILanguage.isTraditional ? "zh-Hant" : "zh-Hans"))"><head>
         <meta charset="utf-8">
         <title>\(Self.esc(title))</title>
         <link rel="stylesheet" href="\(katexBase)katex.min.css">

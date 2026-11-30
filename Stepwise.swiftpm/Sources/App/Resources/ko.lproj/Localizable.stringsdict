@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%@ · %lld 次 · 输入 %@ · 输出 %@</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%@ · %lld회 · 입력 %@ · 출력 %@</string>
+	</dict>
+	<key>%lld token</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%lld 토큰</string>
+	</dict>
+	<key>%lld 个题集</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제집 %lld개</string>
+	</dict>
+	<key>%lld 个题集、%lld 篇笔记</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제집 %lld개, 노트 %lld개</string>
+	</dict>
+	<key>%lld 个题集（%lld 道题）、%lld 篇笔记</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제집 %lld개(문제 %lld개), 노트 %lld개</string>
+	</dict>
+	<key>%lld 周前</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%lld주 전</string>
+	</dict>
+	<key>%lld 块</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>블록 %lld개</string>
+	</dict>
+	<key>%lld 块 · %lld 道练习</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>블록 %lld개 · 연습 %lld문제</string>
+	</dict>
+	<key>%lld 张图片</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>이미지 %lld장</string>
+	</dict>
+	<key>%lld 篇笔记</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>노트 %lld개</string>
+	</dict>
+	<key>%lld 轮就做对了，已移出错题本。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%lld회 만에 맞혀서 오답 노트에서 뺐습니다.</string>
+	</dict>
+	<key>%lld 道题 · 已完成 %lld</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제 %lld개 · %lld개 완료</string>
+	</dict>
+	<key>%lld 页文字，约 %lld 字</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>텍스트 %lld쪽, 약 %lld자</string>
+	</dict>
+	<key>PDF 有 %lld 页，按图片识别最多支持 %lld 页，请拆分后再导入。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>PDF가 %lld쪽입니다. 이미지로 인식할 때는 최대 %lld쪽까지 지원하니 나눈 뒤 다시 가져오세요.</string>
+	</dict>
+	<key>做了 %lld 道题 · 作答 %lld 次 · 做对 %lld 次 · 提示 %lld 次</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제 %lld개 · 답안 %lld회 · 정답 %lld회 · 힌트 %lld회</string>
+	</dict>
+	<key>做题时点题目右上角的“错题”，把需要重点复习的题加进来。
+在错题本里 %lld 轮之内做对，就会自动移出。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제를 풀 때 오른쪽 위의 “오답”을 탭해 집중해서 복습할 문제를 추가하세요.
+오답 노트에서 %lld회 안에 맞히면 자동으로 빠집니다.</string>
+	</dict>
+	<key>其中 %lld 个题集本机已经有了，作为副本导入（名称后面带“导入”）。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>이 중 문제집 %lld개는 이 기기에 이미 있어 사본으로 가져왔습니다(이름 뒤에 “가져옴”이 붙습니다).</string>
+	</dict>
+	<key>出 %lld 道</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%lld문제</string>
+	</dict>
+	<key>可以重新练一遍：%lld 轮之内做对，就从错题本移出</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>다시 연습할 수 있습니다: %lld회 안에 맞히면 오답 노트에서 빠집니다</string>
+	</dict>
+	<key>复习中 · 已用 %lld 轮</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>복습 중 · %lld회 사용</string>
+	</dict>
+	<key>已写好 %lld 块</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>블록 %lld개 작성됨</string>
+	</dict>
+	<key>已导入 %lld 个题集，共 %lld 道题</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제집 %lld개, 문제 %lld개를 가져왔습니다</string>
+	</dict>
+	<key>已擦掉 %lld 处</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%lld곳 지움</string>
+	</dict>
+	<key>已获取 %lld 个模型</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>모델 %lld개를 가져왔습니다</string>
+	</dict>
+	<key>已获取 %lld 个模型，其中 %lld 个可以用来做题</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>모델 %lld개를 가져왔으며, 그중 %lld개를 문제 풀이에 사용할 수 있습니다</string>
+	</dict>
+	<key>已识别 %lld 道题</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제 %lld개 인식됨</string>
+	</dict>
+	<key>正在出 %lld 道题…</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>문제 %lld개를 내는 중…</string>
+	</dict>
+	<key>请针对这一小节的内容出 %lld 道练习题。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>이 소단원의 내용으로 연습 문제 %lld개를 내 주세요.</string>
+	</dict>
+	<key>这次用了 %lld 轮，先留在错题本里，下次再练一遍。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>이번에는 %lld회가 걸려 오답 노트에 남겨 둡니다. 다음에 다시 연습하세요.</string>
+	</dict>
+	<key>错题复习中 · %lld 轮之内做对就移出错题本（检查一次或提示一次算一轮）</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>오답 복습 중 · %lld회 안에 맞히면 오답 노트에서 빠집니다(채점 한 번 또는 힌트 한 번이 1회)</string>
+	</dict>
+	<key>错题复习中 · 已用 %lld 轮</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>오답 복습 중 · %lld회 사용</string>
+	</dict>
+	<key>，以及 %lld 篇笔记，都放在左侧列表的最上面。</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>, 그리고 노트 %lld개가 모두 왼쪽 목록 맨 위에 있습니다.</string>
+	</dict>
+	<key>%lld 张便签</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>메모지 %lld장</string>
+	</dict>
+	<key>%lld 块白板</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>화이트보드 %lld개</string>
+	</dict>
+</dict>
+</plist>

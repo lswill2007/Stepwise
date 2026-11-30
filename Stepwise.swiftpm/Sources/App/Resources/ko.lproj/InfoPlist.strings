@@ -1,0 +1,2 @@
+/* 카메라 권한 안내 */
+"NSCameraUsageDescription" = "종이 문제를 스캔하는 데 사용합니다";

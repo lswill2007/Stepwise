@@ -9,7 +9,7 @@ import GameController
 // 有的 iPad 上系统的屏幕键盘出不来（iPadOS 27.2 在 Swift Playgrounds 里运行的 App：输入框有光标，键盘不出现；
 // 刚用过 Apple Pencil 时系统也只给一条小工具条）。App 叫不出系统键盘，就自己给一个：
 // 输入框聚焦了、系统键盘过一会儿还没出来（也没接实体键盘），在窗口里浮出这块面板。
-// - 手写：用笔或手指写，停笔后在本机认成文字（中文、英文、数字都行），不联网
+// - 手写：用笔或手指写，停笔后在本机认成文字（中文、英文、数字都行；韩语界面认韩文、英文、数字），不联网
 // - 字母、数字、符号：一排排的按键
 // - 空格、删除、换行、左右挪光标、粘贴
 // 面板是窗口里普通的一块视图，不走系统的键盘通道，所以系统键盘出不来时它照样能用；
@@ -541,13 +541,18 @@ final class PanelCanvas: PKCanvasView {
 enum HandwritingReader {
     private static let queue = DispatchQueue(label: "com.lswill2007.stepwise.handwriting-reader", qos: .userInitiated)
 
+    /// 韩语界面（或 AI 用韩语回答）认韩文和英文；其余认中文和英文
+    private static var korean: Bool { UILanguage.isKorean || AILanguage.isKorean }
+
     private static var languages: [String] {
-        UILanguage.isTraditional || AILanguage.isCantonese ? ["zh-Hant", "en-US"] : ["zh-Hans", "en-US"]
+        if korean { return ["ko-KR", "en-US"] }
+        return UILanguage.isTraditional || AILanguage.isCantonese ? ["zh-Hant", "en-US"] : ["zh-Hans", "en-US"]
     }
 
     /// 垫在手写左边的印刷字。系统的文字识别是按“一行字”认的：只有一两个手写字时没有上下文，常常认错或者认不出来；
     /// 同一行里垫上几个印刷字就认得准了。认完把冒号和它前面的去掉
-    private static let anchor = "以下文字："
+    /// 参照字要用正在认的那种语言写，不然参照字自己就认不出来
+    private static var anchor: String { korean ? "다음 글자:" : "以下文字：" }
     /// 每一行手写缩放到这么高（像素）再认
     private static let lineHeight: CGFloat = 72
 

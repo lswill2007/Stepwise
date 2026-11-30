@@ -268,8 +268,9 @@ enum Tutor {
         return "\n\n【用字】这道题的原文是繁体字：你的所有回答都必须用繁体中文书写，不要出现简体字。"
     }
 
-    /// 每次请求最后附上的一句提醒：开门见山；繁体题用繁体回答
+    /// 每次请求最后附上的一句提醒：开门见山；繁体题用繁体回答，韩语回答时再提醒一次用韩语
     static func replyReminder(for q: Question) -> String {
+        if AILanguage.isKorean { return "(인사말이나 서두 없이 바로 본론부터 쓰세요. 한국어로 답하세요.)" }
         if AILanguage.isEnglish { return "(Get straight to the point: no greeting or opening line.)" }
         if AILanguage.isCantonese || isTraditional(q.fullText) {
             return "（直接講重點，不要打招呼、不要開場白。全部用繁體字。）"

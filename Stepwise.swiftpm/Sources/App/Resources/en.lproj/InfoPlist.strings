@@ -1,0 +1,2 @@
+/* Camera permission prompt */
+"NSCameraUsageDescription" = "Used to scan paper questions";

@@ -37,10 +37,16 @@ enum ExamFont {
     ]
     private static let latinRange = "U+0-B6,U+B8-3FF,U+1E00-1EFF,U+2010-2013,U+2018-2019,U+2020-2022,U+2030-2044,U+20A0-20BF,U+2122"
 
+    /// 韩文字体：内置的宋体里没有韩文。韩语界面（或 AI 用韩语回答）时韩文先找系统的明朝体（和宋体、Times New Roman 是一类，
+    /// Mac 上有）；iPad 没有自带韩文明朝体，用系统的韩文黑体（Apple SD Gothic Neo）
+    static var usesKorean: Bool { UILanguage.isKorean || AILanguage.isKorean }
+    static let koreanStack = #""AppleMyungjo","Apple SD Gothic Neo""#
+
     /// 试卷字体：英文数字 Times New Roman，中文宋体，字表以外的字用系统黑体
     static func serifStack(cjk: String = #""PingFang SC","Hiragino Sans GB""#) -> String {
         let latin = UILanguage.isEnglish ? "\"Times New Roman\"" : "ExamLatin"
-        return "\(latin),ExamSong,ExamSongAlt,\"Times New Roman\",\(cjk),serif"
+        let korean = usesKorean ? koreanStack + "," : ""
+        return "\(latin),ExamSong,ExamSongAlt,\"Times New Roman\",\(korean)\(cjk),serif"
     }
 
     /// 网页里声明字体的样式（相对网页目录）

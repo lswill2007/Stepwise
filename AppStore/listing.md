@@ -136,7 +136,67 @@ PRIVACY
 • Your questions, answers and handwriting stay on your iPad; API keys are stored in the Keychain
 • Content is sent only to the AI provider you choose, and only when you use an AI feature
 
-Note: You need your own API key from an AI provider. Handwritten answers and image questions require a vision-capable model. The app is available in English and Simplified Chinese and follows your iPad's language; AI responses can be set to either language.
+Note: You need your own API key from an AI provider. Handwritten answers and image questions require a vision-capable model. The app is available in English, Korean, and Simplified and Traditional Chinese, and follows your iPad's language; the AI response language can be set separately.
+```
+
+---
+
+## 한국어 (대한민국)
+
+**이름** (최대 30자)
+```
+Stepwise: AI 문제 풀이 튜터
+```
+
+**부제** (최대 30자)
+```
+단계별 채점 · 힌트 · 손글씨 수식
+```
+
+**프로모션 텍스트** (최대 170자)
+```
+문제 파일을 가져오면 AI가 한 문제씩 나눠 줍니다. 틀리면 어느 단계에서 틀렸는지만 짚어 주고, 힌트는 스스로 풀어낼 때까지 조금씩 더 구체적으로 알려 줍니다.
+```
+
+**키워드** (최대 100자)
+```
+숙제,수학,과외,공부,문제풀이,채점,오답,힌트,수식,손글씨,시험,수능,미적분,물리,화학,연습,문제집,Pencil,LaTeX
+```
+
+**설명**
+```
+Stepwise는 답을 바로 알려 주지 않는 끈기 있는 AI 선생님입니다. 한 단계씩 함께 풀어 나가 스스로 답에 도달하게 도와줍니다.
+
+【문제 가져오기 · 자동으로 나누기】
+· PDF, 이미지, 텍스트를 가져오거나 종이 시험지를 바로 스캔할 수 있습니다
+· AI가 문제를 하나하나 온전히 나눠 주며, 파일에 들어 있는 답은 채점에만 쓰는 모범 답안으로 숨겨 둡니다
+· “소문제마다 따로 한 문제로”처럼 나누는 방식을 직접 적을 수 있습니다
+
+【한 문제씩 채점 · 틀린 곳만 짚어 주기】
+· 맞으면: 짧은 확인과 이 문제의 핵심을 알려 줍니다
+· 틀리면: 어느 단계, 어떤 개념에서 틀렸는지 알려 주되 답을 대신 써 주지는 않습니다
+· “힌트 더 보기”는 몇 번이든 누를 수 있고, 누를 때마다 조금씩 더 구체적입니다
+· 그래도 모르겠다면 전체 풀이와 자세한 과정을 볼 수 있습니다
+
+【풀고 난 뒤에도 계속 공부】
+· 풀이 요령 정리, 풀이 방향 설명, 다른 풀이와 비교, 자주 하는 실수 정리
+· 비슷한 문제나 더 어려운 문제를 내 달라고 하면 문제 목록에 바로 추가됩니다
+
+【수학과 과학을 위한 설계】
+· 문제, 채점, 설명의 모든 수식을 LaTeX로 조판합니다. 분수, 근호, 적분, 행렬, 연립방정식, 화학 반응식까지 깔끔하게, 오프라인에서도 표시됩니다
+· Apple Pencil 손글씨 답안: 높이 조절, 두 손가락 확대·축소, 전체 화면 쓰기, 지우개와 올가미를 지원하며, Apple Pencil Pro는 펜을 쥐면 잠시 지우개로 바뀝니다
+· 쓰다가 다른 문제로 넘어가거나 앱을 닫아도 손글씨와 작성 중인 답이 자동으로 저장됩니다
+
+【내 AI를 그대로 사용】
+· OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen, Kimi, GLM, xAI Grok은 물론 OpenRouter, AIHubMix 같은 통합 플랫폼(키 하나로 수백 개 모델)과 모든 OpenAI 호환 API를 지원합니다
+· 직접 발급받은 API 키를 사용하며, 요금은 제공업체가 사용량에 따라 청구합니다. 문제를 푸는 중에도 언제든지 모델을 바꿀 수 있습니다
+
+【개인정보 보호】
+· 계정도, 서버도, 광고도, 추적도 없습니다
+· 문제, 답안, 손글씨는 iPad에만 저장되고 API 키는 시스템 키체인에 보관됩니다
+· AI 기능을 사용할 때에만 해당 문제와 답안이 내가 선택한 AI 제공업체로 전송됩니다
+
+참고: AI 서비스의 API 키는 직접 준비해야 합니다. 손글씨 답안과 이미지 문제에는 이미지를 볼 수 있는 모델이 필요합니다. 앱은 한국어, 영어, 중국어(간체·번체)를 지원하며 iPad의 언어를 따릅니다. AI 답변 언어는 따로 설정할 수 있습니다.
 ```
 
 ---

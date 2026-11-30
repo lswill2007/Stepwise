@@ -1,7 +1,8 @@
 import Foundation
 
-/// 界面语言：系统语言是中文时显示中文（繁体系统显示繁体，用香港用词），其他语言显示英文
+/// 界面语言：系统语言是中文时显示中文（繁体系统显示繁体，用香港用词），韩语时显示韩语，其他语言显示英文
 enum UILanguage {
+    /// 界面不是中文（英文、韩语）：国际服务商排前面，英文数字直接用 Times New Roman
     static var isEnglish: Bool {
         !(Bundle.main.preferredLocalizations.first ?? "en").hasPrefix("zh")
     }
@@ -10,12 +11,17 @@ enum UILanguage {
     static var isTraditional: Bool {
         Bundle.main.preferredLocalizations.first == "zh-Hant"
     }
+
+    /// 系统语言是韩语
+    static var isKorean: Bool {
+        Bundle.main.preferredLocalizations.first == "ko"
+    }
 }
 
 /// AI 回答（批改、提示、笔记、周报）和发给 AI 的提示词用的语言
 enum AILanguage: String, CaseIterable, Identifiable {
-    /// 跟随界面语言（繁体界面默认用粤语）
-    case auto, chinese, cantonese, english
+    /// 跟随界面语言（繁体界面默认用粤语，韩语界面用韩语）
+    case auto, chinese, cantonese, english, korean
 
     var id: String { rawValue }
 
@@ -25,11 +31,21 @@ enum AILanguage: String, CaseIterable, Identifiable {
         AILanguage(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .auto
     }
 
+    /// 用英文那套提示词：英文回答，还有韩语回答（韩语用英文提示词，另外在系统提示词最后加上韩语要求）
     static var isEnglish: Bool {
         switch current {
         case .auto: return UILanguage.isEnglish
         case .chinese, .cantonese: return false
-        case .english: return true
+        case .english, .korean: return true
+        }
+    }
+
+    /// 用韩语回答
+    static var isKorean: Bool {
+        switch current {
+        case .auto: return UILanguage.isKorean
+        case .korean: return true
+        case .chinese, .cantonese, .english: return false
         }
     }
 
@@ -38,7 +54,7 @@ enum AILanguage: String, CaseIterable, Identifiable {
         switch current {
         case .auto: return UILanguage.isTraditional
         case .cantonese: return true
-        case .chinese, .english: return false
+        case .chinese, .english, .korean: return false
         }
     }
 
@@ -55,9 +71,25 @@ enum AILanguage: String, CaseIterable, Identifiable {
     - 程式要求嘅標籤（例如 <verdict>、<question>、<note>）照原樣輸出，唔好翻譯；數學式照用 LaTeX。
     """
 
-    /// 发给 AI 的系统提示词：选了粤语时在最后加上粤语要求
+    /// 韩语的要求：对学生说话用敬语口语，解答和笔记用教科书的写法，术语跟韩国课程，抄录原文保持原样
+    static let koreanRule = """
+
+
+    [응답 언어 — 앞에서 영어로 쓰라고 한 지시보다 우선합니다]
+    학생은 한국어로 공부합니다. 학생이 읽는 모든 내용은 자연스러운 한국어로 쓰세요.
+    - 채점, 힌트, 설명, 후속 질문에 대한 답, 대화, 학습 리포트: 과외 선생님이 옆에서 설명하듯 친절한 해요체(~해요, ~예요)로 짧고 알기 쉽게 씁니다.
+    - 전체 풀이, 풀이 과정 시범, 새로 내는 문제, 노트의 정의·정리·결론: 교과서와 시험지에서 쓰는 간결한 문어체(~이다, ~한다 / 문제는 ~하시오, ~구하시오)로 써서 학생이 답안지에 그대로 옮겨 쓸 수 있게 합니다.
+    - 수학·과학 등 교과 용어는 한국 중·고등학교 교육과정과 수능에서 쓰는 용어를 사용합니다(예: 도함수, 정적분, 이차방정식, 등차수열, 몰 농도). 영어 용어를 그대로 음차하지 마세요.
+    - 문제 원문을 옮겨 적을 때(문제 나누기, 원문 인용)는 원문 그대로 두고, 번역하지 마세요. 원문이 영어나 중국어여도 설명은 한국어로 합니다.
+    - 프로그램이 요구하는 태그(<verdict>, <question>, <note> 등)와 태그 안의 정해진 값(correct, wrong 등)은 그대로 출력하고 번역하지 마세요. 수식은 그대로 LaTeX로 씁니다.
+    """
+
+    /// 发给 AI 的系统提示词：选了粤语、韩语时在最后加上对应的语言要求
     static func decorate(system: String) -> String {
-        isCantonese && !system.isEmpty ? system + cantoneseRule : system
+        guard !system.isEmpty else { return system }
+        if isCantonese { return system + cantoneseRule }
+        if isKorean { return system + koreanRule }
+        return system
     }
 
     var title: String {
@@ -66,12 +98,13 @@ enum AILanguage: String, CaseIterable, Identifiable {
         case .chinese: return String(localized: "简体中文")
         case .cantonese: return String(localized: "粤语（DSE）")
         case .english: return "English"
+        case .korean: return "한국어"
         }
     }
 }
 
 extension Tutor {
-    /// 按 AI 回答语言选中文或英文的提示词
+    /// 按 AI 回答语言选中文或英文的提示词（韩语用英文的）
     static func pick(_ zh: String, _ en: String) -> String { AILanguage.isEnglish ? en : zh }
 }
 
