@@ -78,6 +78,10 @@ struct FolderPromptView: View {
                 .frame(maxWidth: .infinity)
                 .background(.bar)
             }
+            .toolbar {
+                // 这是第一次打开时最先看到的一页：在这里就能换界面语言
+                ToolbarItem(placement: .primaryAction) { LanguageMenu().disabled(working) }
+            }
         }
         .interactiveDismissDisabled(working)
         .fileImporter(isPresented: $showPicker, allowedContentTypes: [.folder]) { picked in

@@ -32,7 +32,7 @@ struct NoteImportView: View {
     @State private var showSettings = false
     @State private var showConsent = false
 
-    private static let examples = [L("预习笔记：概念、公式和直观理解"), L("复习提纲：重点和易错点"), L("按章节整理"), L("只整理定义、定理和公式")]
+    private static var examples: [String] { [L("预习笔记：概念、公式和直观理解"), L("复习提纲：重点和易错点"), L("按章节整理"), L("只整理定义、定理和公式")] }
 
     var body: some View {
         NavigationStack {

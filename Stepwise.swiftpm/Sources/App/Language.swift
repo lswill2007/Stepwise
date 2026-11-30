@@ -1,24 +1,30 @@
 import Foundation
 
-/// 界面语言：系统语言是中文时显示中文（繁体系统显示繁体，用香港用词），韩语时显示韩语，其他语言显示英文
+/// 界面语言：默认跟系统走——系统语言是中文时显示中文（繁体系统显示繁体，用香港用词），韩语时显示韩语，其他语言显示英文；
+/// 也可以在 App 里单独选（设置、第一次打开的说明页上的 “Choose your language”），选了马上换。
+///
+/// 马上换是这样做的：界面文字都按 code 这个语言去对应的 .lproj 里查（L()、String(localized:)），
+/// SwiftUI 自己的 Text 按环境里的 locale 查；换语言时整个界面重建一遍（见 StepwiseApp、AppStore.setUILanguage）。
+/// 同时把选的语言写进 App 自己的 AppleLanguages，下次启动时系统提供的文字（系统菜单、权限说明）也跟着换
 enum UILanguage {
+    /// 现在界面用的语言，就是 .lproj 的名字：zh-Hans / zh-Hant / en / ko
+    private(set) static var code = resolveCode()
+    /// 启动时用的语言：系统提供的文字这次启动里一直是它
+    static let launchCode = Bundle.main.preferredLocalizations.first ?? "en"
+    /// 现在这种语言的文字表
+    private(set) static var bundle = resolveBundle(code)
+
     /// 界面不是中文（英文、韩语）：国际服务商排前面，英文数字直接用 Times New Roman
-    static var isEnglish: Bool {
-        !(Bundle.main.preferredLocalizations.first ?? "en").hasPrefix("zh")
-    }
+    static var isEnglish: Bool { !code.hasPrefix("zh") }
+    /// 界面是繁体中文（香港、台湾、澳门）
+    static var isTraditional: Bool { code == "zh-Hant" }
+    /// 界面是韩语
+    static var isKorean: Bool { code == "ko" }
 
-    /// 系统语言是繁体中文（香港、台湾、澳门）
-    static var isTraditional: Bool {
-        Bundle.main.preferredLocalizations.first == "zh-Hant"
-    }
+    /// 日期、数字的写法跟界面语言走；没换过语言时就用系统的（带着地区）
+    static var locale: Locale { code == launchCode ? .current : Locale(identifier: code) }
 
-    /// 系统语言是韩语
-    static var isKorean: Bool {
-        Bundle.main.preferredLocalizations.first == "ko"
-    }
-
-    /// 设置里选的界面语言。系统是按 App 自己的 AppleLanguages 这一项决定用哪种语言的：
-    /// 选了就写进去，选“跟随系统”就删掉。App 启动时才读这一项，所以改了要重新打开才生效
+    /// 设置里选的界面语言。选了就写进 App 自己的 AppleLanguages，选“跟随系统”就删掉
     enum Choice: String, CaseIterable, Identifiable {
         case system = "", simplified = "zh-Hans", traditional = "zh-Hant", english = "en", korean = "ko"
 
@@ -51,14 +57,20 @@ enum UILanguage {
             } else {
                 UserDefaults.standard.set([newValue.rawValue], forKey: overrideKey)
             }
+            code = resolveCode()
+            bundle = resolveBundle(code)
         }
     }
 
-    /// 选的语言和这次启动时用的不一样：要重新打开 App
-    static var needsRestart: Bool {
-        let wanted = Bundle.preferredLocalizations(from: Bundle.main.localizations,
-                                                   forPreferences: UserDefaults.standard.stringArray(forKey: overrideKey)).first
-        return wanted != Bundle.main.preferredLocalizations.first
+    /// 按语言列表（App 自己选的排在系统的前面）在 App 带的几种语言里挑一个
+    private static func resolveCode() -> String {
+        let wanted = UserDefaults.standard.stringArray(forKey: overrideKey) ?? Locale.preferredLanguages
+        let have = Bundle.main.localizations.filter { $0 != "Base" }
+        return Bundle.preferredLocalizations(from: have, forPreferences: wanted).first ?? "en"
+    }
+
+    private static func resolveBundle(_ code: String) -> Bundle {
+        Bundle.main.path(forResource: code, ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
     }
 }
 
@@ -155,5 +167,13 @@ extension Tutor {
 /// 界面文字：按界面语言查翻译（key 就是代码里的中文原文，en.lproj 里是英文）。
 /// 用在不是直接写在 Text / Button 里的文字上（存在变量里的、错误提示、拼起来的字符串）
 func L(_ key: String) -> String {
-    Bundle.main.localizedString(forKey: key, value: nil, table: nil)
+    UILanguage.bundle.localizedString(forKey: key, value: nil, table: nil)
+}
+
+extension String {
+    /// 代码里的 String(localized: "…")（带 \(…) 的句子）也按界面语言查：
+    /// 系统自带的那个按启动时的语言查，App 里换了语言它不跟着换。只写一个参数时用的是这一个
+    init(localized value: String.LocalizationValue) {
+        self.init(localized: value, table: nil, bundle: UILanguage.bundle, locale: UILanguage.locale)
+    }
 }

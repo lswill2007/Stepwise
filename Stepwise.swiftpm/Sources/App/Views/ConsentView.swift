@@ -5,6 +5,28 @@ enum AppInfo {
     static let supportURL = URL(string: "https://lswill2007.github.io/Stepwise/")!
 }
 
+/// 选界面语言的菜单：放在第一次打开时的说明页右上角。标题固定用英文写 “Choose your language”，
+/// 每种语言用它自己的文字列出来，看不懂当前界面的人也能找到；选了马上换，说明页用新语言重新弹出来
+struct LanguageMenu: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        Menu {
+            Picker(selection: Binding(get: { UILanguage.choice }, set: { store.setUILanguage($0) })) {
+                ForEach(UILanguage.Choice.allCases) { Text(verbatim: $0.title).tag($0) }
+            } label: {
+                Text(verbatim: "Choose your language")
+            }
+        } label: {
+            // 不用 Label：放在顶栏里 Label 只剩图标，字就看不到了
+            HStack(spacing: 6) {
+                Image(systemName: "globe")
+                Text(verbatim: "Choose your language")
+            }
+        }
+    }
+}
+
 /// 首次使用 AI 功能前的数据发送说明。用户明确同意后才会把题目和作答发给第三方 AI 服务商。
 struct ConsentView: View {
     @EnvironmentObject var store: AppStore
@@ -77,6 +99,9 @@ struct ConsentView: View {
                 .frame(maxWidth: 620)
                 .frame(maxWidth: .infinity)
                 .background(.bar)
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) { LanguageMenu() }
             }
         }
         .interactiveDismissDisabled()

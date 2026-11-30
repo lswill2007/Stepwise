@@ -53,15 +53,16 @@ struct ProviderConfig: Codable, Identifiable, Hashable {
 enum ProviderCatalog {
     /// 模型名称更新很快，这里只放常用的；在设置里点“获取模型列表”可拉取服务商当前提供的全部模型。
     /// 预设服务商；每个服务商的低中高三档模型也放进它的预设模型里
-    static let presets: [ProviderConfig] = basePresets.map { preset in
+    /// 名称、说明按界面语言写，所以每次现查（App 里可以换界面语言）
+    static var presets: [ProviderConfig] { basePresets.map { preset in
         guard let t = ModelTiers.forProvider(preset.id) else { return preset }
         var p = preset
         var seen = Set<String>()
         p.presetModels = ([t.high, t.mid, t.low] + [t.notes].compactMap { $0 } + preset.presetModels).filter { seen.insert($0).inserted }
         return p
-    }
+    } }
 
-    private static let basePresets: [ProviderConfig] = [
+    private static var basePresets: [ProviderConfig] { [
         ProviderConfig(
             id: "openai", name: "OpenAI", apiProtocol: .openAI,
             baseURL: "https://api.openai.com/v1", model: "gpt-5",
@@ -132,7 +133,7 @@ enum ProviderCatalog {
             baseURL: "https://www.dmxapi.cn/v1", model: "",
             presetModels: [],
             note: L("聚合平台，点“获取模型列表”选择；接口地址以平台后台为准"))
-    ]
+    ] }
 
     /// 英文界面里国际服务商排前面，国内服务商放后面；自定义的放最后。中文界面保持原来的顺序
     static func displayOrder(_ list: [ProviderConfig]) -> [ProviderConfig] {

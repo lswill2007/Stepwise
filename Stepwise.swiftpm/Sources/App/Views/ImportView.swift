@@ -30,7 +30,7 @@ struct ImportView: View {
     @State private var showSettings = false
     @State private var showConsent = false
 
-    private static let examples = [L("每个小问单独作为一道题"), L("只要选择题"), L("忽略答案和解析部分"), L("保留原题号")]
+    private static var examples: [String] { [L("每个小问单独作为一道题"), L("只要选择题"), L("忽略答案和解析部分"), L("保留原题号")] }
 
     var body: some View {
         NavigationStack {

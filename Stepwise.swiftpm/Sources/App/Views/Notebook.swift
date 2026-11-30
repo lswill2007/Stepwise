@@ -1642,7 +1642,7 @@ struct MarginNotes: View {
 struct PenMark: View {
     let correct: Bool
     /// 没做对时的标题：说要改哪里，不说“不对”，免得打击信心
-    static let needsWorkTitle = L("找到要改的地方")
+    static var needsWorkTitle: String { L("找到要改的地方") }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {

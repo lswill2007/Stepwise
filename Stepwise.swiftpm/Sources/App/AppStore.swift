@@ -197,6 +197,10 @@ final class AppStore: ObservableObject {
         UserDefaults.standard.object(forKey: "aiConsent") as? Bool
     }()
     @Published var showConsent = false
+    /// 界面语言（.lproj 的名字）。变了整个界面按新语言重建（见 StepwiseApp）
+    @Published private(set) var uiLanguageCode = UILanguage.code
+    /// 刚换了界面语言：界面重建好以后，用新语言把开始的说明再弹一遍（见 RootView.continueOnboarding）
+    var replayIntro = false
 
     // MARK: 批改速度
     /// 检查答案和提示时让模型少思考
@@ -279,6 +283,19 @@ final class AppStore: ObservableObject {
         guard !model.isEmpty else { return nil }
         config.model = model
         return config
+    }
+
+    /// 换界面语言：马上生效。界面整个重建，然后用新语言重新弹出开始的说明
+    func setUILanguage(_ choice: UILanguage.Choice) {
+        let before = UILanguage.code
+        UILanguage.choice = choice
+        // 选的和现在显示的是同一种（比如系统是中文时从“跟随系统”改成“简体中文”）：界面不用动
+        guard UILanguage.code != before else { return }
+        // 预设服务商的名称、说明是按界面语言写的
+        providers = Self.mergedWithPresets(providers)
+        showConsent = false
+        replayIntro = true
+        uiLanguageCode = UILanguage.code
     }
 
     func setAIConsent(_ value: Bool) {

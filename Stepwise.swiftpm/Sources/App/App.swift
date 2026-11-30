@@ -13,6 +13,10 @@ struct StepwiseApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                // 换了界面语言：整个界面按新语言重建一遍（加载页、第一页、弹窗都重来）
+                .id(store.uiLanguageCode)
+                // SwiftUI 的 Text、按钮按这里的语言查翻译，日期数字也按它写
+                .environment(\.locale, UILanguage.locale)
                 .environmentObject(store)
                 .environmentObject(tracker)
                 // 一分钟内有操作就算学习时间
@@ -56,6 +60,8 @@ struct RootView: View {
     /// 第一页已经排好、能点了：加载页淡出
     @State private var ready = false
     @State private var coverGone = false
+    /// 这一份界面是按哪种语言建的。换语言时旧界面连同它的弹窗一起撤掉，那时候弹窗的“关掉以后”不该再往下走
+    private let builtFor = UILanguage.code
 
     var body: some View {
         ZStack {
@@ -99,8 +105,9 @@ struct RootView: View {
 
     /// 选好储存位置之后：第一次打开先说明数据会发送到哪里，还没有 Key 时引导去设置
     private func continueOnboarding() {
-        if store.aiConsent == nil {
-            // 第一次打开：先说明数据会发送到哪里
+        if store.aiConsent == nil || store.replayIntro {
+            // 第一次打开：先说明数据会发送到哪里。刚换了界面语言时，用新语言再弹一遍
+            store.replayIntro = false
             store.showConsent = true
         } else if !store.providers.contains(where: \.hasKey) {
             // 还没有任何 Key 时，直接引导去设置
@@ -512,6 +519,7 @@ struct RootView: View {
             SettingsView()
         }
         .sheet(isPresented: $showFolderPrompt, onDismiss: {
+            guard builtFor == UILanguage.code else { return }
             DataLocation.markPrompted()
             continueOnboarding()
         }) {
@@ -519,6 +527,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $store.showConsent, onDismiss: {
             // 同意后如果还没有填写任何 Key，接着引导去设置
+            guard builtFor == UILanguage.code else { return }
             if store.aiConsent == true && !store.providers.contains(where: \.hasKey) { showSettings = true }
         }) {
             ConsentView()
