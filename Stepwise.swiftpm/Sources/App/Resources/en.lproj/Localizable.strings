@@ -874,3 +874,7 @@
 "第 %lld 页" = "Page %lld";
 "找不到这篇笔记的 PDF 原文件（可能还没从 iCloud 下载完）。写过的笔迹还在。" = "The original PDF of this note is missing (it may still be downloading from iCloud). Your handwriting is kept.";
 "恢复原来的大小" = "Reset zoom";
+"界面语言" = "Interface Language";
+"跟随系统" = "Same as System";
+"重新打开 App 后生效：从后台划掉 Stepwise，再打开一次。" = "Takes effect after reopening the app: swipe Stepwise away in the App Switcher, then open it again.";
+"按钮、菜单、设置这些界面文字用的语言。默认跟随 iPad 的系统语言，也可以在这里单独选；改了以后要重新打开 App 才生效。" = "The language of buttons, menus, settings and other interface text. It follows your iPad's system language by default, or you can choose one here; reopen the app for a change to take effect.";

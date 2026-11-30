@@ -16,6 +16,50 @@ enum UILanguage {
     static var isKorean: Bool {
         Bundle.main.preferredLocalizations.first == "ko"
     }
+
+    /// 设置里选的界面语言。系统是按 App 自己的 AppleLanguages 这一项决定用哪种语言的：
+    /// 选了就写进去，选“跟随系统”就删掉。App 启动时才读这一项，所以改了要重新打开才生效
+    enum Choice: String, CaseIterable, Identifiable {
+        case system = "", simplified = "zh-Hans", traditional = "zh-Hant", english = "en", korean = "ko"
+
+        var id: String { rawValue }
+
+        /// 每种语言用它自己的文字写，看不懂当前界面的人也能找到
+        var title: String {
+            switch self {
+            case .system: return String(localized: "跟随系统")
+            case .simplified: return "简体中文"
+            case .traditional: return "繁體中文"
+            case .english: return "English"
+            case .korean: return "한국어"
+            }
+        }
+    }
+
+    private static let overrideKey = "AppleLanguages"
+
+    /// 现在选的是哪个（只看 App 自己存的，不看系统的语言列表）
+    static var choice: Choice {
+        get {
+            let domain = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) }
+            let first = (domain?[overrideKey] as? [String])?.first ?? ""
+            return Choice.allCases.first { $0 != .system && first.hasPrefix($0.rawValue) } ?? .system
+        }
+        set {
+            if newValue == .system {
+                UserDefaults.standard.removeObject(forKey: overrideKey)
+            } else {
+                UserDefaults.standard.set([newValue.rawValue], forKey: overrideKey)
+            }
+        }
+    }
+
+    /// 选的语言和这次启动时用的不一样：要重新打开 App
+    static var needsRestart: Bool {
+        let wanted = Bundle.preferredLocalizations(from: Bundle.main.localizations,
+                                                   forPreferences: UserDefaults.standard.stringArray(forKey: overrideKey)).first
+        return wanted != Bundle.main.preferredLocalizations.first
+    }
 }
 
 /// AI 回答（批改、提示、笔记、周报）和发给 AI 的提示词用的语言

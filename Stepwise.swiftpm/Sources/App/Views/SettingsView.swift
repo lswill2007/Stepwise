@@ -17,6 +17,7 @@ struct SettingsView: View {
     @AppStorage("clockScale") private var clockScale: Double = 1
     @AppStorage(NextStepNudge.storageKey) private var nudgeMinutes = NextStepNudge.defaultMinutes
     @AppStorage(AILanguage.storageKey) private var aiLanguage: String = AILanguage.auto.rawValue
+    @State private var uiLanguage = UILanguage.choice
     @State private var pane: Pane? = .study
     /// “推荐模型组合”里选的服务商；nil 时用当前使用的服务商
     @State private var comboProviderID: String?
@@ -190,6 +191,21 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("用量和费用")
+            }
+            Section {
+                // 先写进去再刷新页面，下面那行“重新打开后生效”才跟得上
+                Picker(selection: Binding(get: { uiLanguage }, set: { UILanguage.choice = $0; uiLanguage = $0 })) {
+                    ForEach(UILanguage.Choice.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Label("界面语言", systemImage: "globe")
+                }
+                if UILanguage.needsRestart {
+                    Label("重新打开 App 后生效：从后台划掉 Stepwise，再打开一次。", systemImage: "arrow.clockwise")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            } footer: {
+                Text("按钮、菜单、设置这些界面文字用的语言。默认跟随 iPad 的系统语言，也可以在这里单独选；改了以后要重新打开 App 才生效。")
             }
             Section {
                 Picker(selection: $aiLanguage) {
