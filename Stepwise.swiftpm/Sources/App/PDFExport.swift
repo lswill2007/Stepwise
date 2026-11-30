@@ -477,8 +477,8 @@ struct PDFDocumentBuilder {
         // 在 <script> 里：避免原文里的 </script> 提前结束脚本
         let safeJSON = sourcesJSON.replacingOccurrences(of: "</", with: "<\\/")
         var cjk = UILanguage.isTraditional ? "\"PingFang HK\",\"PingFang TC\",\"PingFang SC\"" : "\"PingFang SC\",\"PingFang TC\""
-        // 韩语：没用试卷字体时韩文用系统的韩文黑体（用试卷字体时 serifStack 里已经排了韩文明朝体）
-        if ExamFont.usesKorean { cjk = "\"Apple SD Gothic Neo\"," + cjk }
+        // 韩语：试卷字体里没有的韩文（或者没用上试卷字体时）用系统的韩文黑体
+        if UILanguage.isKorean || AILanguage.isKorean { cjk = "\"Apple SD Gothic Neo\"," + cjk }
         // 正文和 App 里一样用试卷字体（宋体 + Times New Roman）；字体没放进网页目录时照旧用系统字体
         let serif = MathAssets.pageURL != nil && MathAssets.serif
         let fontFaces = serif ? ExamFont.fontFaceCSS : ""

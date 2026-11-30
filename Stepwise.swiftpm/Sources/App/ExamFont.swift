@@ -3,8 +3,9 @@ import Foundation
 /// 正文字体：试卷上常见的样子，中文宋体、英文和数字 Times New Roman。
 ///
 /// iPad 自带 Times New Roman，但没有宋体（系统能下载的“宋体-简”网页用不上），所以内置思源宋体
-///（Noto Serif SC / HK，SIL 开源字体许可，见 Resources/Fonts/NotoSerifCJK-OFL.txt），
+///（Noto Serif SC / HK / KR，SIL 开源字体许可，见 Resources/Fonts/NotoSerifCJK-OFL.txt），
 /// 只留常用的九千多个字和标点（GB2312 全部汉字 + Big5 常用字），由 Tools/subset_fonts.py 生成。
+/// 韩文用思源宋体的韩文版（Noto Serif KR，韩文的明朝体，同一份许可），只留韩文的全部音节字和字母。
 /// 字表以外的生僻字照旧用系统的黑体显示。
 ///
 /// 排版都在网页里（RichText、导出 PDF），网页只能读自己目录里的文件，所以启动时把字体放到网页目录的 fonts 里
@@ -15,15 +16,18 @@ enum ExamFont {
         let weight: Int
     }
 
-    /// 界面是繁体时先用香港字形，简体字用简体字形补上；其余用简体字形（里面也有常用的繁体字）
+    /// 界面是繁体时先用香港字形，简体字用简体字形补上；其余用简体字形（里面也有常用的繁体字）。
+    /// 韩文（思源宋体的韩文版，只有韩文音节和字母）什么界面都带上：网页里用到韩文时才会去读这份字体
     static let faces: [Face] = {
+        let korean = [Face(family: "ExamSongKR", file: "ExamSong-KR-Regular.otf", weight: 400),
+                      Face(family: "ExamSongKR", file: "ExamSong-KR-Bold.otf", weight: 700)]
         let simplified = [Face(family: "ExamSong", file: "ExamSong-SC-Regular.otf", weight: 400),
                           Face(family: "ExamSong", file: "ExamSong-SC-Bold.otf", weight: 700)]
-        guard UILanguage.isTraditional else { return simplified }
+        guard UILanguage.isTraditional else { return simplified + korean }
         return [Face(family: "ExamSong", file: "ExamSong-HK-Regular.otf", weight: 400),
                 Face(family: "ExamSong", file: "ExamSong-HK-Bold.otf", weight: 700),
                 Face(family: "ExamSongAlt", file: "ExamSong-SC-Regular.otf", weight: 400),
-                Face(family: "ExamSongAlt", file: "ExamSong-SC-Bold.otf", weight: 700)]
+                Face(family: "ExamSongAlt", file: "ExamSong-SC-Bold.otf", weight: 700)] + korean
     }()
 
     /// 原来的字体（系统黑体）：字体放不进去时、写画过的旧笔记都用它
@@ -37,16 +41,10 @@ enum ExamFont {
     ]
     private static let latinRange = "U+0-B6,U+B8-3FF,U+1E00-1EFF,U+2010-2013,U+2018-2019,U+2020-2022,U+2030-2044,U+20A0-20BF,U+2122"
 
-    /// 韩文字体：内置的宋体里没有韩文。韩语界面（或 AI 用韩语回答）时韩文先找系统的明朝体（和宋体、Times New Roman 是一类，
-    /// Mac 上有）；iPad 没有自带韩文明朝体，用系统的韩文黑体（Apple SD Gothic Neo）
-    static var usesKorean: Bool { UILanguage.isKorean || AILanguage.isKorean }
-    static let koreanStack = #""AppleMyungjo","Apple SD Gothic Neo""#
-
     /// 试卷字体：英文数字 Times New Roman，中文宋体，字表以外的字用系统黑体
     static func serifStack(cjk: String = #""PingFang SC","Hiragino Sans GB""#) -> String {
         let latin = UILanguage.isEnglish ? "\"Times New Roman\"" : "ExamLatin"
-        let korean = usesKorean ? koreanStack + "," : ""
-        return "\(latin),ExamSong,ExamSongAlt,\"Times New Roman\",\(korean)\(cjk),serif"
+        return "\(latin),ExamSong,ExamSongAlt,ExamSongKR,\"Times New Roman\",\(cjk),serif"
     }
 
     /// 网页里声明字体的样式（相对网页目录）

@@ -84,11 +84,12 @@ Sources/App/
 正文（题目、批改、笔记、导出的 PDF）用试卷上常见的样子：中文宋体，英文和数字 Times New Roman。
 iPad 没有自带宋体，所以内置了思源宋体（Noto Serif SC / HK，SIL Open Font License 1.1，许可全文在 `Sources/App/Resources/Fonts/NotoSerifCJK-OFL.txt`），
 只留常用的九千多个字和标点（GB2312 全部汉字 + Big5 常用字），四个文件一共约 10 MB。字表以外的生僻字用系统的黑体显示。
+韩文用思源宋体的韩文版（Noto Serif KR，同一份许可）：只留韩文的全部 11172 个音节字和字母，两个文件一共约 6 MB；什么界面语言都带上，正文里有韩文时才读。
 
 换字表、换字重时重新生成：
 
 ```
-# 从 https://github.com/notofonts/noto-cjk 的 Serif/SubsetOTF/SC、HK 下载 NotoSerifSC/HK-Regular/Bold.otf 放进 <目录>
+# 从 https://github.com/notofonts/noto-cjk 的 Serif/SubsetOTF/SC、HK、KR 下载 NotoSerifSC/HK/KR-Regular/Bold.otf 放进 <目录>（没有 KR 的两个文件时跳过韩文）
 pip install fonttools
 python3 Tools/subset_fonts.py <目录> Sources/App/Resources/Fonts
 ```
