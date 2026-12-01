@@ -217,7 +217,12 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
     /// 认不出来时的一行小字（在手写板左下角，不盖住写的字）
     private let status = UILabel()
     private var keyPages: [Mode: UIView] = [:]
-    private var uppercase = false
+    /// 大写键和系统键盘一样：点一下只管下一个字母，打完自动回小写；连点两下锁定大写，再点一下解除
+    private enum Shift { case off, once, locked }
+    private var shift = Shift.off
+    private var uppercase: Bool { shift != .off }
+    private var shiftTapped = Date.distantPast
+    private weak var shiftButton: UIButton?
     private var letterButtons: [UIButton] = []
     private var recognizeWork: DispatchWorkItem?
     private var isWriting = false
@@ -583,7 +588,8 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
             line.spacing = 6
             line.distribution = .fillEqually
             if letters, index == rows.count - 1 {
-                let shift = key(image: "shift", label: L("大写")) { [weak self] in self?.toggleUppercase() }
+                let shift = key(image: "shift", label: L("大写")) { [weak self] in self?.shiftPressed() }
+                shiftButton = shift
                 line.addArrangedSubview(shift)
             }
             for symbol in row {
@@ -591,6 +597,7 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
                     guard let self else { return }
                     if let press { press(symbol); return }
                     self.controller?.insert(letters && self.uppercase ? symbol.uppercased() : symbol)
+                    if letters, self.shift == .once { self.setShift(.off) }
                 }
                 if letters { letterButtons.append(button) }
                 line.addArrangedSubview(button)
@@ -600,14 +607,31 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
         return grid
     }
 
-    private func toggleUppercase() {
-        uppercase.toggle()
+    private func shiftPressed() {
+        let now = Date()
+        let quick = now.timeIntervalSince(shiftTapped) < 0.4
+        shiftTapped = now
+        switch shift {
+        case .off: setShift(.once)
+        // 紧接着又点一下：锁定大写
+        case .once: setShift(quick ? .locked : .off)
+        case .locked: setShift(.off)
+        }
+    }
+
+    private func setShift(_ state: Shift) {
+        shift = state
+        let image = state == .locked ? "capslock.fill" : state == .once ? "shift.fill" : "shift"
+        shiftButton?.configuration?.image = UIImage(systemName: image)
+        shiftButton?.configuration?.baseBackgroundColor = state == .off ? .tertiarySystemBackground : .systemBackground
+        shiftButton?.accessibilityValue = state == .locked ? L("大写锁定") : nil
         for button in letterButtons {
             guard let title = button.accessibilityLabel else { continue }
-            var text = AttributedString(uppercase ? title.uppercased() : title.lowercased())
+            let shown = uppercase ? title.uppercased() : title.lowercased()
+            var text = AttributedString(shown)
             text.font = .systemFont(ofSize: 19)
             button.configuration?.attributedTitle = text
-            button.accessibilityLabel = uppercase ? title.uppercased() : title.lowercased()
+            button.accessibilityLabel = shown
         }
     }
 

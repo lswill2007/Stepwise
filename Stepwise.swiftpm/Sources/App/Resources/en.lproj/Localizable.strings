@@ -863,6 +863,7 @@
 "拖动输入面板" = "Drag the input panel";
 "收起输入面板" = "Hide the input panel";
 "清掉重写" = "Clear and rewrite";
+"大写锁定" = "Caps Lock";
 "拼音" = "Pinyin";
 "打拼音，候选的字出现在这里；空格选第一个" = "Type pinyin; choices appear here. Space picks the first.";
 "没看懂" = "Don't Get It";
