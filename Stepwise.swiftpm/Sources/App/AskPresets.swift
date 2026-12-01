@@ -15,7 +15,7 @@ struct AskPreset: Identifiable {
     /// 按 AI 回答语言发过去的问题
     var request: String { Tutor.pick(zh, en) }
 
-    enum Place { case step, note, board }
+    enum Place { case step, note, board, reply }
 
     /// 做题页：圈住自己写的一步
     static let step: [AskPreset] = [
@@ -71,8 +71,25 @@ struct AskPreset: Identifiable {
                   en: "What is the overall approach to this question? Which steps, and what each one does; no need to work out the result."),
     ]
 
+    /// 做题页：AI 的一条回复（批改、提示、讲解）没看懂时，“有疑问”里点一下就问，不用打字
+    static let reply: [AskPreset] = [
+        AskPreset(key: "没看懂", zh: "这条回复我没看懂。换一种更通俗的讲法重新讲一遍：从我能看懂的地方讲起，中间省掉的每一小步都补出来，每步说清为什么。",
+                  en: "I didn't understand this reply. Explain it again in simpler words: start from what I can follow, fill in every small step that was skipped, and say why for each one.",
+                  detailed: true),
+        AskPreset(key: "讲详细点", zh: "把这条回复里的过程写详细：中间省掉的每一小步都补出来，每步写清用了什么公式或性质。",
+                  en: "Write out what this reply says in full: fill in every small step that was skipped, and say which formula or property each one uses.",
+                  detailed: true),
+        AskPreset(key: "为什么这样做", zh: "为什么要这样做？是怎么想到的？说清这样做的理由。",
+                  en: "Why do it this way? How would I think of it? Explain the reasoning."),
+        AskPreset(key: "用了什么公式", zh: "这里用到了哪个公式、定理或性质？写出来，并说明在这里是怎么用的。",
+                  en: "Which formula, theorem or property is used here? Write it down and show how it is applied."),
+        AskPreset(key: "举个例子", zh: "举一个带具体数字的简单例子，说明这条回复讲的意思。",
+                  en: "Give a simple example with concrete numbers to show what this reply means."),
+    ]
+
     static func presets(for place: Place) -> [AskPreset] {
         switch place {
+        case .reply: return reply
         case .step: return step
         case .note: return note
         case .board: return board

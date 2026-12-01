@@ -57,6 +57,8 @@ Sources/App/
   Views/RichText.swift   Markdown + LaTeX 公式显示
   KatexAssets.swift      内嵌的 KaTeX 0.16.9（MIT 许可），由 Tools/embed_katex.py 生成
   ExamFont.swift         正文的试卷字体：内置思源宋体（Resources/Fonts，SIL OFL 许可）+ 系统的 Times New Roman
+  InputPanel.swift       App 自带的输入面板（系统键盘出不来时用）：拼音、手写、字母、数字、符号
+  Pinyin.swift           拼音打字：查词库给候选的字、词、整句（Resources/Pinyin/pinyin-dict.txt，由 Tools/build_pinyin_dict.py 生成，MIT 许可的开源数据）
   Providers.swift        服务商预设、模型分类（厂商、能否看图、是否能对话）、推荐模型（快速看图、整理长资料）
   Importer.swift         PDF/图片/文本读取与分段
   Storage.swift          钥匙串、图片存储、图片压缩、手写笔迹
@@ -95,6 +97,17 @@ python3 Tools/subset_fonts.py <目录> Sources/App/Resources/Fonts
 ```
 
 写画过的旧笔记（`NoteDoc.bodyFont` 为空，上面有涂鸦或圈出来问）保持原来的黑体：换了字体每行排的字数就变了，笔迹和文字对不上。
+
+## 拼音词库
+
+输入面板“拼音”一栏的词库在 `Sources/App/Resources/Pinyin/pinyin-dict.txt`（七万条，约 1.3 MB）：每行是不带声调的拼音、词、词频。
+词和词频来自 jieba，读音来自 pinyin-data 和 phrase-pinyin-data（都是 MIT 许可，说明在同目录的 `pinyin-dict-LICENSE.txt`）。
+做题、提问常用的说法和数理化名词在 `Tools/pinyin_extra.txt` 里补（每行：词 词频 [拼音]），改完重新生成：
+
+```
+# 下载 jieba 的 dict.txt（存成 jieba_dict.txt）、phrase-pinyin-data 的 large_pinyin.txt、pinyin-data 的 pinyin.txt 和 kMandarin_8105.txt（存成 kMandarin.txt）放进 <目录>
+python3 Tools/build_pinyin_dict.py <目录> Sources/App/Resources/Pinyin/pinyin-dict.txt
+```
 
 ## 升级 KaTeX
 

@@ -263,12 +263,13 @@ extension Tutor {
 
     static func doubtInstruction(about m: ChatMessage, question: String, done: Bool) -> String {
         guard AILanguage.isEnglish else { return doubtInstructionZH(about: m, question: question, done: done) }
+        let (question, detailed) = AskPreset.resolve(question, in: .reply)
         var s = quotedReply(m) + "\n\n[My question about this reply] \(question)\n\n"
         s += "Please answer my question: first respond directly to the point I asked about (whether I misunderstood something or you didn't explain it clearly; if you actually got it wrong before, say so plainly and correct it), then explain that point clearly, writing out expressions where needed."
         if !done && m.kind != .solution {
             s += " I haven't finished this question yet: don't use this as a chance to give the final answer or the full solution."
         }
-        return s + " Keep it short, a few sentences at most.\n\n" + supplementRuleEN
+        return s + " " + (detailed ? detailedAnswerRule : "Keep it short, a few sentences at most.") + "\n\n" + supplementRuleEN
     }
 
     /// See supplementRuleZH: data the student adds in "I have a question" becomes part of the given information

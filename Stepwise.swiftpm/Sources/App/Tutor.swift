@@ -497,12 +497,14 @@ enum Tutor {
 
     /// 有疑问：学生直接写下哪里不明白
     static func doubtInstructionZH(about m: ChatMessage, question: String, done: Bool) -> String {
+        // 点的是常用问题：换成具体的问法；“没看懂”“讲详细点”不限几句话
+        let (question, detailed) = AskPreset.resolve(question, in: .reply)
         var s = quotedReply(m) + "\n\n【我对这条回复的疑问】\(question)\n\n"
         s += "请针对我的疑问回答：先直接回应我问的那一处（是我哪里理解错了，还是你之前没讲清楚；如果确实是你之前讲错了，直接承认并改正），再把那一处讲明白，需要式子就写出来。"
         if !done && m.kind != .solution {
             s += "这道题我还没做完：不要借机给出最终答案或完整解法。"
         }
-        return s + "简洁，控制在几句话以内。\n\n" + supplementRuleZH
+        return s + (detailed ? detailedAnswerRule : "简洁，控制在几句话以内。") + "\n\n" + supplementRuleZH
     }
 
     /// “有疑问”里可以补充题目原文没有的数据：AI 当作已知条件，并用 <given> 记下来，之后批改都按它来

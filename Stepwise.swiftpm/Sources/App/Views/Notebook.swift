@@ -2037,7 +2037,10 @@ struct ReplyFollowUpButtons: View {
         case .doubt:
             FollowUpPopover(title: L("对这条回复有疑问"), prompt: L("哪里不明白？例如：这一步为什么要两边平方"),
                             footnote: L("题目里没写出来的数据或条件（比如图上的数值、漏掉的已知条件）也可以写在这里：AI 会当作已知条件，记在题目下面，之后批改都按它来。"),
-                            text: $text, button: L("发送"), allowsEmpty: false) {
+                            text: $text, button: L("发送"), allowsEmpty: false, presets: { question in
+                store.askAboutReply(setID, qID, about: reply, text: question)
+                asking = nil
+            }) {
                 store.askAboutReply(setID, qID, about: reply, text: text)
                 asking = nil
             }
@@ -2059,12 +2062,17 @@ private struct FollowUpPopover: View {
     @Binding var text: String
     let button: String
     let allowsEmpty: Bool
+    /// 有疑问：上面一排常用的问题，点一下直接问，不用打字
+    var presets: ((String) -> Void)? = nil
     let send: () -> Void
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
+            if let presets {
+                AskPresetChips(place: .reply, send: presets)
+            }
             TextField(prompt, text: $text, axis: .vertical)
                 .lineLimit(2...6)
                 .focused($focused)

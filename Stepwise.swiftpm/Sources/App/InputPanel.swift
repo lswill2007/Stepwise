@@ -9,6 +9,7 @@ import GameController
 // 有的 iPad 上系统的屏幕键盘出不来（iPadOS 27.2 在 Swift Playgrounds 里运行的 App：输入框有光标，键盘不出现；
 // 刚用过 Apple Pencil 时系统也只给一条小工具条）。App 叫不出系统键盘，就自己给一个：
 // 输入框聚焦了、系统键盘过一会儿还没出来（也没接实体键盘），在窗口里浮出这块面板。
+// - 拼音（中文界面，或 AI 用中文回答时才有）：打不带声调的拼音，上面一排候选的字、词、整句，见 Pinyin.swift
 // - 手写：用笔或手指写，停笔后在本机认成文字（中文、英文、数字都行；韩语界面认韩文、英文、数字），不联网
 // - 字母、数字、符号：一排排的按键
 // - 空格、删除、换行、左右挪光标、粘贴
@@ -131,6 +132,7 @@ final class InputPanelController: NSObject {
 
     func hide() {
         panel?.isHidden = true
+        panel?.clearComposing()
         panel?.movedByUser = false
     }
 
@@ -177,16 +179,17 @@ final class InputPanelController: NSObject {
 // MARK: - 面板
 
 final class InputPanelView: UIView, PKCanvasViewDelegate {
-    static let height: CGFloat = 262
+    static let height: CGFloat = 300
 
     private weak var controller: InputPanelController?
     /// 用户拖过面板：之后不再自动挪位置
     var movedByUser = false
 
-    private enum Mode: Int, CaseIterable {
-        case write, letters, numbers, symbols
+    private enum Mode: String {
+        case pinyin, write, letters, numbers, symbols
         var title: String {
             switch self {
+            case .pinyin: return L("拼音")
             case .write: return L("手写")
             case .letters: return "ABC"
             case .numbers: return "123"
@@ -195,7 +198,19 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
         }
     }
 
-    private let modePicker = UISegmentedControl(items: Mode.allCases.map(\.title))
+    /// 用中文的才有“拼音”一栏：中文界面，或者 AI 用中文、粤语回答
+    private let modes: [Mode] = UILanguage.code.hasPrefix("zh") || [.chinese, .cantonese].contains(AILanguage.current)
+        ? [.pinyin, .write, .letters, .numbers, .symbols] : [.write, .letters, .numbers, .symbols]
+    private var mode = Mode.write
+    private static let modeKey = "inputPanelMode"
+    private lazy var modePicker = UISegmentedControl(items: modes.map(\.title))
+    /// 正在打、还没选字的拼音
+    private var composing = ""
+    private var candidates: [PinyinDictionary.Candidate] = []
+    private let composingLabel = UILabel()
+    private let candidateScroll = UIScrollView()
+    private let candidateStack = UIStackView()
+    private let pinyinHint = UILabel()
     private let content = UIView()
     private let canvas = PanelCanvas()
     private let hint = UILabel()
@@ -237,7 +252,6 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
         grip.widthAnchor.constraint(equalToConstant: 44).isActive = true
         grip.accessibilityLabel = L("拖动输入面板")
 
-        modePicker.selectedSegmentIndex = 0
         modePicker.addTarget(self, action: #selector(modeChanged), for: .valueChanged)
 
         let close = UIButton(type: .system)
@@ -254,11 +268,11 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
         let left = key(image: "arrow.left", label: L("光标左移")) { [weak self] in self?.controller?.moveCursor(by: -1) }
         let right = key(image: "arrow.right", label: L("光标右移")) { [weak self] in self?.controller?.moveCursor(by: 1) }
         let paste = key(title: L("粘贴")) { [weak self] in self?.controller?.paste() }
-        let space = key(title: L("空格")) { [weak self] in self?.controller?.insert(" ") }
-        let delete = key(image: "delete.left", label: L("删除")) { [weak self] in self?.controller?.deleteBackward() }
+        let space = key(title: L("空格")) { [weak self] in self?.spaceTapped() }
+        let delete = key(image: "delete.left", label: L("删除")) { [weak self] in self?.deleteTapped() }
         delete.addTarget(self, action: #selector(deleteDown), for: .touchDown)
         delete.addTarget(self, action: #selector(deleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        let enter = key(image: "return", label: L("换行")) { [weak self] in self?.controller?.insert("\n") }
+        let enter = key(image: "return", label: L("换行")) { [weak self] in self?.returnTapped() }
         let controls = UIStackView(arrangedSubviews: [left, right, paste, space, delete, enter])
         controls.spacing = 6
         controls.distribution = .fill
@@ -291,7 +305,168 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
             ["“", "”", "《", "》", "√", "π", "≤", "≥", "≠", "≈"],
             ["°", "%", "∠", "△", "∞", "±", "·", "|", "&", "@"]
         ])
-        show(.write)
+        if modes.contains(.pinyin) {
+            keyPages[.pinyin] = pinyinPage()
+            PinyinDictionary.shared.load { [weak self] in self?.refreshCandidates() }
+        }
+        // 上次用的哪一栏接着用；第一次：简体中文用拼音，其余手写
+        let saved = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(Mode.init(rawValue:))
+        let traditional = UILanguage.isTraditional || AILanguage.isCantonese
+        let first = saved.flatMap { modes.contains($0) ? $0 : nil } ?? (modes.contains(.pinyin) && !traditional ? .pinyin : .write)
+        modePicker.selectedSegmentIndex = modes.firstIndex(of: first) ?? 0
+        show(first)
+    }
+
+    // MARK: 拼音
+
+    private func pinyinPage() -> UIView {
+        composingLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        composingLabel.textColor = .secondaryLabel
+        composingLabel.lineBreakMode = .byTruncatingHead
+        composingLabel.setContentHuggingPriority(.required, for: .horizontal)
+        composingLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        composingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
+
+        candidateStack.spacing = 2
+        candidateStack.translatesAutoresizingMaskIntoConstraints = false
+        candidateScroll.showsHorizontalScrollIndicator = false
+        candidateScroll.alwaysBounceHorizontal = true
+        candidateScroll.addSubview(candidateStack)
+        NSLayoutConstraint.activate([
+            candidateStack.leadingAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.leadingAnchor),
+            candidateStack.trailingAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.trailingAnchor),
+            candidateStack.topAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.topAnchor),
+            candidateStack.bottomAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.bottomAnchor),
+            candidateStack.heightAnchor.constraint(equalTo: candidateScroll.frameLayoutGuide.heightAnchor)
+        ])
+
+        pinyinHint.text = L("打拼音，候选的字出现在这里；空格选第一个")
+        pinyinHint.font = .preferredFont(forTextStyle: .footnote)
+        pinyinHint.textColor = .tertiaryLabel
+        pinyinHint.adjustsFontSizeToFitWidth = true
+        pinyinHint.minimumScaleFactor = 0.7
+
+        let bar = UIStackView(arrangedSubviews: [composingLabel, candidateScroll])
+        bar.spacing = 6
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        pinyinHint.translatesAutoresizingMaskIntoConstraints = false
+        let holder = UIView()
+        holder.addSubview(bar)
+        holder.addSubview(pinyinHint)
+        NSLayoutConstraint.activate([
+            holder.heightAnchor.constraint(equalToConstant: 40),
+            bar.topAnchor.constraint(equalTo: holder.topAnchor),
+            bar.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            bar.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 4),
+            bar.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            pinyinHint.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 8),
+            pinyinHint.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -8),
+            pinyinHint.centerYAnchor.constraint(equalTo: holder.centerYAnchor)
+        ])
+
+        let keys = keyGrid(rows: [
+            "qwertyuiop".map(String.init),
+            "asdfghjkl".map(String.init),
+            ["，"] + "zxcvbnm".map(String.init) + ["。", "？"]
+        ]) { [weak self] symbol in self?.pinyinKey(symbol) }
+        let page = UIStackView(arrangedSubviews: [holder, keys])
+        page.axis = .vertical
+        page.spacing = 6
+        refreshCandidates()
+        return page
+    }
+
+    private var isComposing: Bool { mode == .pinyin && !composing.isEmpty }
+
+    private func pinyinKey(_ symbol: String) {
+        if symbol.count == 1, let letter = symbol.first, letter.isASCII, letter.isLetter {
+            guard composing.count < PinyinDictionary.maxLetters else { return }
+            composing.append(letter)
+            refreshCandidates()
+        } else {
+            // 标点：先把正在打的选了第一个
+            commitFirst()
+            controller?.insert(symbol)
+        }
+    }
+
+    private func refreshCandidates() {
+        candidates = composing.isEmpty ? [] : PinyinDictionary.shared.candidates(for: composing)
+        // 拼不出字（或者词库还没装好）：给一个原样的字母，点了当英文打进去
+        if candidates.isEmpty, !composing.isEmpty {
+            candidates = [PinyinDictionary.Candidate(text: composing, consumed: composing.count)]
+        }
+        composingLabel.text = composing
+        composingLabel.isHidden = composing.isEmpty
+        pinyinHint.isHidden = !composing.isEmpty
+        candidateStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let traditional = UILanguage.isTraditional || AILanguage.isCantonese
+        for (index, candidate) in candidates.enumerated() {
+            let text = traditional ? PinyinDictionary.traditional(candidate.text) : candidate.text
+            var config = UIButton.Configuration.plain()
+            var title = AttributedString(text)
+            title.font = .systemFont(ofSize: 21, weight: index == 0 ? .semibold : .regular)
+            config.attributedTitle = title
+            config.baseForegroundColor = index == 0 ? tintColor : .label
+            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+                self?.choose(candidate, shown: text)
+            })
+            button.accessibilityLabel = text
+            candidateStack.addArrangedSubview(button)
+        }
+        candidateScroll.setContentOffset(.zero, animated: false)
+    }
+
+    /// 选一个候选：打进输入框；它只用掉前半截拼音时，剩下的接着选
+    private func choose(_ candidate: PinyinDictionary.Candidate, shown: String) {
+        controller?.insert(shown)
+        composing.removeFirst(min(candidate.consumed, composing.count))
+        refreshCandidates()
+    }
+
+    private func commitFirst() {
+        guard isComposing, let first = candidates.first else { return }
+        let traditional = UILanguage.isTraditional || AILanguage.isCantonese
+        controller?.insert(traditional ? PinyinDictionary.traditional(first.text) : first.text)
+        composing = ""
+        refreshCandidates()
+    }
+
+    /// 没选字的拼音不要了（收起面板、换一栏时）
+    func clearComposing() {
+        guard !composing.isEmpty else { return }
+        composing = ""
+        refreshCandidates()
+    }
+
+    private func spaceTapped() {
+        if isComposing, let first = candidates.first {
+            let traditional = UILanguage.isTraditional || AILanguage.isCantonese
+            choose(first, shown: traditional ? PinyinDictionary.traditional(first.text) : first.text)
+        } else {
+            controller?.insert(" ")
+        }
+    }
+
+    private func deleteTapped() {
+        if isComposing {
+            composing.removeLast()
+            refreshCandidates()
+        } else {
+            controller?.deleteBackward()
+        }
+    }
+
+    /// 正在打拼音时按换行：字母原样打进去（打英文单词不用换栏）
+    private func returnTapped() {
+        if isComposing {
+            controller?.insert(composing)
+            composing = ""
+            refreshCandidates()
+        } else {
+            controller?.insert("\n")
+        }
     }
 
     // MARK: 手写
@@ -398,7 +573,7 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
         return button
     }
 
-    private func keyGrid(rows: [[String]], letters: Bool = false) -> UIView {
+    private func keyGrid(rows: [[String]], letters: Bool = false, press: ((String) -> Void)? = nil) -> UIView {
         let grid = UIStackView()
         grid.axis = .vertical
         grid.spacing = 6
@@ -414,6 +589,7 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
             for symbol in row {
                 let button = key(title: symbol) { [weak self] in
                     guard let self else { return }
+                    if let press { press(symbol); return }
                     self.controller?.insert(letters && self.uppercase ? symbol.uppercased() : symbol)
                 }
                 if letters { letterButtons.append(button) }
@@ -441,7 +617,7 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
         repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.controller?.deleteBackward() }
+                    MainActor.assumeIsolated { self?.deleteTapped() }
                 }
             }
         }
@@ -455,10 +631,15 @@ final class InputPanelView: UIView, PKCanvasViewDelegate {
     // MARK: 切换、拖动
 
     @objc private func modeChanged() {
-        show(Mode(rawValue: modePicker.selectedSegmentIndex) ?? .write)
+        let index = modePicker.selectedSegmentIndex
+        let mode = modes.indices.contains(index) ? modes[index] : .write
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey)
+        show(mode)
     }
 
     private func show(_ mode: Mode) {
+        clearComposing()
+        self.mode = mode
         content.subviews.forEach { $0.removeFromSuperview() }
         let pages: [UIView]
         if mode == .write {
