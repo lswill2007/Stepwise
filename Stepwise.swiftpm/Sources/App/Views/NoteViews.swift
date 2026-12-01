@@ -1302,7 +1302,8 @@ struct NoteTextBlockView<MenuContent: View>: View {
                     .overlay(alignment: .topLeading) { CircleAskAnchor(ink: ink, onAskChange: onAskChange) }
                     .modifier(NotePaper(width: paperWidth, scale: paperScale))
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) { ink.addSpace() }
+                    // 不加动画：画布大小在动的那零点几秒里落下的一笔，PencilKit 整笔都不认
+                    ink.addSpace()
                 } label: {
                     Label("加长", systemImage: "arrow.down.to.line")
                 }

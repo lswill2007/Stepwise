@@ -885,7 +885,8 @@ struct QuestionBlock: View {
 
                 HStack(spacing: 16) {
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) { model.addSpace() }
+                        // 不加动画：画布大小在动的那零点几秒里落下的一笔，PencilKit 整笔都不认（写了等于没写）
+                        model.addSpace()
                     } label: { Label("加长", systemImage: "arrow.down.to.line") }
                     // 手写也随时能打字：点一下打字框出现、键盘弹出；再点一下收起键盘
                     Button { toggleKeyboard() } label: {

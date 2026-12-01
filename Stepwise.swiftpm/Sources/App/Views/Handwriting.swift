@@ -180,6 +180,7 @@ final class PadCanvasView: PKCanvasView {
         }
         // 换完笔迹 PencilKit 还没重画好就又落笔了：这时才把垫着的截图露出来（见 coverWhileRedrawing）
         watcher.onTouchDown = { [weak self] in
+            self?.redrawIfResizedJustNow()
             guard let self, self.touchWatcher.isDown, self.awaitingRender else { return }
             // 橡皮擦：截图里还有要擦的字，露出来的话擦掉的字在画布下面还看得见，拿掉
             if self.tool is PKEraserTool { self.removeRedrawCover(); return }
@@ -390,6 +391,26 @@ final class PadCanvasView: PKCanvasView {
         case .began, .changed: isHovering = true
         default: isHovering = false
         }
+    }
+
+    // MARK: 画布刚变高就落笔
+    //
+    // 点“加长”后画布变高（零点几秒的动画），PencilKit 要把字重画一遍。这时笔马上落下，它顾着正在写的这一笔，
+    // 别处的重画就停在半路、之后也不接着画：上面一截的字不显示，新写的一笔只露出半截（笔迹都在，只是没画出来，
+    // 要等下一次画布变大小或者重开才回来）。落笔离画布变大小很近时，等笔停下来逼它重画一遍
+
+    /// 画布最近一次用按钮加长的时间
+    private var resizedAt: CFTimeInterval = 0
+
+    /// 画布马上要变大小（点了“加长”）
+    func sizeChanging() { resizedAt = CACurrentMediaTime() }
+
+    private func redrawIfResizedJustNow() {
+        guard resizedAt > 0, touchWatcher.isDown else { return }
+        let since = CACurrentMediaTime() - resizedAt
+        resizedAt = 0
+        guard since < 0.8 else { return }
+        whenSettled { [weak self] in self?.refreshRendering() }
     }
 
     /// 清空再放回去，逼 PencilKit 把现有的笔迹重画一遍（尺寸、缩放变了它常常不重画）。写字时等抬笔再做
@@ -1388,7 +1409,10 @@ final class HandwritingModel: ObservableObject {
         return union.minX...union.maxX
     }
 
-    func addSpace() { height += Self.growStep }
+    func addSpace() {
+        height += Self.growStep
+        canvas?.sizeChanging()
+    }
 
     /// 画布变高以后 PencilKit 有时不重画已有的笔迹（笔记里的手写块是缩放过的）：停一下放回一次逼它重画
     func redrawSoon() {
