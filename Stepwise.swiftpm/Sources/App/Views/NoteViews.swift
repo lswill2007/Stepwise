@@ -452,6 +452,8 @@ struct NoteDocView: View {
     @State private var width: CGFloat = 0
     /// 页面看得见的高度：内容不满一屏时，下面的空白也能写
     @State private var viewHeight: CGFloat = 0
+    /// 最后一块有多高：底下留够空白，点目录翻到最后几块时它们也能到页面最顶上
+    @State private var lastBlockHeight: CGFloat = 0
     /// 整页涂鸦层的位置（页边、块和块之间也能写）
     @State private var pageInk = PageInkLayout()
     @State private var editing: UUID?
@@ -516,6 +518,9 @@ struct NoteDocView: View {
                         ForEach(doc.blocks) { block in
                             blockView(block, in: doc)
                                 .id(block.id)
+                                .onGeometryChange(for: CGFloat.self) { [last = doc.blocks.last?.id] in
+                                    block.id == last ? $0.size.height : -1
+                                } action: { if $0 >= 0 { lastBlockHeight = $0 } }
                                 // 这一块在不在屏幕上（露出来一点点不算）：目录里把正在显示的几节加深
                                 .onGeometryChange(for: Bool.self) { proxy in
                                     let frame = proxy.frame(in: .scrollView)
@@ -546,8 +551,9 @@ struct NoteDocView: View {
                         if job?.afterBlock == nil || job == nil {
                             addRow(doc)
                         }
-                        // 给底部的工具条留位置
-                        Color.clear.frame(height: 150)
+                        // 给底部的工具条留位置；并且留够一屏减去最后一块那么高：页面到底时最后一块也能顶到最上面
+                        // （不然点目录里靠后的标题，页面滚到底就停了，标题停在半中间）
+                        Color.clear.frame(height: max(150, viewHeight - lastBlockHeight - 60))
                     }
                     .findsScrollView(reading.restorer)
                     // 正文居中；页边有展开的批注时，正文和批注一起居中，正文往左让出位置

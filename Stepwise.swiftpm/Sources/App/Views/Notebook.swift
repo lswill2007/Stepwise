@@ -134,6 +134,8 @@ struct NotebookView: View {
         let autosave = PositionAutosave()
         /// 正在把哪一处按回去（见 hold）；按完为 nil
         var holding: Anchor?
+        /// 主动翻了几次页（翻过去以后要不要再对一次顶端，看这期间有没有又翻去别处）
+        var jump = 0
         /// 刚按回去的那一处，和按完时页面滚到哪里。之后页面没再滚过，下次重排还按它来，不重新量：
         /// 重排以后同一行上是哪些字、挨着哪一段都变了（宽的时候作答和批改还左右并排），重新量出来的不是原来那一处，
         /// 全屏、半屏来回切就回不到原位。clamped：页面已经到底、没对上，本来要对的是它
@@ -200,6 +202,9 @@ struct NotebookView: View {
     @StateObject private var ink = NotebookInk()
     @State private var tracker = ScrollTracker()
     @State private var width: CGFloat = 800
+    @State private var viewHeight: CGFloat = 0
+    /// 最后一道题有多高：底下留够空白，翻到最后一道题时它也能到页面最顶上
+    @State private var lastQuestionHeight: CGFloat = 0
     @State private var showSettings = false
     /// 收藏里显示的题：做对移出收藏后先留在页面上，免得正看着结果题目就消失了
     @State private var mistakeEntries: [Entry] = []
@@ -225,6 +230,9 @@ struct NotebookView: View {
                                       wide: width >= 760, mistakeMode: setID == nil,
                                       nextID: next(after: entry, in: items), tracker: tracker)
                             .id(entry.qID)
+                            .onGeometryChange(for: CGFloat.self) { [last = items.last?.qID] in
+                                entry.qID == last ? $0.size.height : -1
+                            } action: { if $0 >= 0 { lastQuestionHeight = $0 } }
                             .onGeometryChange(for: Placement.self) {
                                 Placement(frame: $0.frame(in: .named(Self.scrollSpace)),
                                           page: $0.bounds(of: .scrollView)?.width ?? 0)
@@ -235,8 +243,8 @@ struct NotebookView: View {
                             }
                             .onDisappear { tracker.forget(entry.qID) }
                     }
-                    // 给底部的工具条留位置
-                    Color.clear.frame(height: 110)
+                    // 给底部的工具条留位置；并且留够一屏减去最后一道题那么高：最后一道题很短时也能翻到页面最顶上
+                    Color.clear.frame(height: max(110, viewHeight - lastQuestionHeight))
                 }
                 .findsScrollView(tracker.restorer)
                 .padding(.horizontal, 28)
@@ -256,7 +264,8 @@ struct NotebookView: View {
                     let target = store.selectedQuestionID
                     scroll(proxy, to: target, animated: false)
                     guard let saved = ReadingPosition.load(fileID), let target, saved.item == target else {
-                        tracker.ready = true
+                        // 没有上次的位置：对到这道题的顶端
+                        if let target { hold(Anchor(position: ReadingPosition(item: target), atTop: true)) } else { tracker.ready = true }
                         return
                     }
                     tracker.position = saved
@@ -279,6 +288,7 @@ struct NotebookView: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .background(Ink.paper)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
         // 收起、拉出左栏：手写区留着不重建，宽度停下来后逼画布重画一遍
         .onChange(of: width) {
             ink.redrawAfterResize()
@@ -424,10 +434,23 @@ struct NotebookView: View {
         tracker.reported = id
         tracker.intent = nil
         tracker.quietUntil = Date().addingTimeInterval(animated ? 0.6 : 0.2)
+        tracker.jump += 1
         if animated {
             withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: .top) }
+            settle(on: id, after: 0.36)
         } else {
             proxy.scrollTo(id, anchor: .top)
+        }
+    }
+
+    /// 翻过去以后把这道题的顶端对到页面最顶上。scrollTo 只是大概：题目是用到才排的，没排出来的题高度是估的，
+    /// 上面的内容一排出来（或者比估的高、矮），停下来的地方就离题目顶端差一截，上一题的尾巴还露着
+    private func settle(on id: UUID, after delay: Double) {
+        let jump = tracker.jump
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [tracker] in
+            // 这期间又翻去了别的题、页面已经离开、正在按别的位置：不管
+            guard jump == tracker.jump, tracker.proxy != nil, !tracker.restorer.restoring else { return }
+            hold(Anchor(position: ReadingPosition(item: id), atTop: true))
         }
     }
 
