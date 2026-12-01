@@ -218,6 +218,7 @@ final class PadCanvasView: PKCanvasView {
         blockScribbleInSubtree()
         // 画布从页面上拿掉了：垫着的截图一起拿掉，不留在原来的地方
         if window == nil { removeRedrawCover() }
+        if window == nil { unfreezeAfterPinch() }
     }
 
     /// 系统决定这一笔归不归“随手写”时，会先做一次命中测试，只问命中的那一层视图：命中的是谁就给谁挂上“不让”
@@ -448,6 +449,46 @@ final class PadCanvasView: PKCanvasView {
     // 每个建过的画布都留下一个观察者，越用越多，每次拉出、收起栏都要挨个跑一遍
     private func observePageMoves() {
         NotificationCenter.default.addObserver(self, selector: #selector(pageWillMove(_:)), name: Self.pageWillMove, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(freezeForPinch), name: Self.pagePinchBegan, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(unfreezeAfterPinch), name: Self.pagePinchEnded, object: nil)
+    }
+
+    // MARK: 两指捏合放大缩小页面时（PDF 笔记）
+    //
+    // 捏的时候整页是被整个拉大缩小的（scaleEffect），松手才按新的大小重排。PencilKit 画的笔迹不跟这个拉伸：
+    // 它看到自己被放大了，就按自己的算法另外放大、挪位置，笔迹和下面的页面对不上，越捏离得越远，松手又跳回原处。
+    // 所以开始捏的时候拍一张笔迹的截图垫在画布的位置上（普通的图，跟着页面一起拉伸），画布先藏起来；松手、页面按新大小排好再换回画布
+
+    static let pagePinchBegan = Notification.Name("PadCanvasPagePinchBegan")
+    static let pagePinchEnded = Notification.Name("PadCanvasPagePinchEnded")
+
+    private var pinchSnapshot: UIView?
+
+    @objc private func freezeForPinch() {
+        guard fillsBounds, window != nil, pinchSnapshot == nil, let superview, bounds.width > 1, bounds.height > 1,
+              pendingDrawing != nil || !drawing.strokes.isEmpty,
+              let snapshot = snapshotView(afterScreenUpdates: false) else { return }
+        // 之前垫着的截图（重画时用的）到时间会自己拿掉，这里不要它
+        removeRedrawCover()
+        snapshot.bounds = CGRect(origin: .zero, size: bounds.size)
+        snapshot.center = center
+        snapshot.transform = transform
+        snapshot.isUserInteractionEnabled = false
+        superview.insertSubview(snapshot, belowSubview: self)
+        pinchSnapshot = snapshot
+        alpha = 0
+        // 万一收不到“松手”：不一直藏着
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self, weak snapshot] in
+            guard let self, let snapshot, self.pinchSnapshot === snapshot else { return }
+            self.unfreezeAfterPinch()
+        }
+    }
+
+    @objc private func unfreezeAfterPinch() {
+        guard let snapshot = pinchSnapshot else { return }
+        pinchSnapshot = nil
+        snapshot.removeFromSuperview()
+        alpha = 1
     }
 
     @objc private func pageWillMove(_ note: Notification) {
@@ -622,6 +663,9 @@ final class PadCanvasView: PKCanvasView {
     override func layoutSubviews() {
         // 画布大出文字的那一圈也要画得出来：PencilKit 只画内容范围里的笔迹
         if overflow > 0 || fillsBounds, contentSize != bounds.size { contentSize = bounds.size }
+        // 铺满的画布不滚动，内容一直从左上角开始。改缩放的那一下画布还是原来的大小，系统为了让中心不动
+        // 会把内容挪一点；之后画布变成新的大小，这一点却留着：笔迹整体偏几个点，等下一次重画才跳回去
+        if fillsBounds, contentOffset != .zero { contentOffset = .zero }
         super.layoutSubviews()
         // 画布滚动、缩放了：垫着的截图对不上了，拿掉。
         // 只是挪了位置、变宽变窄（收起拉出栏以后页面重排）：笔迹按画布左上角算，截图跟着左上角挪过去接着垫着，
@@ -2235,6 +2279,9 @@ struct PDFPageCanvas: UIViewRepresentable {
     private func apply(to canvas: PadCanvasView, coordinator: Coordinator) {
         guard scale > 0, abs(canvas.zoomScale - scale) > 0.0001 else { return }
         canvas.zoomScale = scale
+        // 改缩放时系统会把内容挪一下（保持中心不动）：这块画布的内容永远从左上角开始，挪回去
+        canvas.contentOffset = .zero
+        canvas.setNeedsLayout()
         // 缩放变了 PencilKit 不一定重画：等缩放停下来放回一次笔迹逼它重画
         coordinator.pendingRefresh?.cancel()
         let work = DispatchWorkItem { [weak canvas] in canvas?.refreshRendering() }

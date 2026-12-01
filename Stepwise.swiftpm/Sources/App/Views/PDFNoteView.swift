@@ -318,12 +318,15 @@ final class PDFZoomController: NSObject {
             viewport = CGPoint(x: anchor.x - scroll.contentOffset.x, y: anchor.y - scroll.contentOffset.y)
             // 捏的时候不跟着两指拖动滚：关掉再打开会停掉正在进行的拖动
             scroll.panGestureRecognizer.isEnabled = false
+            // 捏的时候整页是被拉大缩小的：画布上的笔迹换成一张截图跟着页面走（见 PadCanvasView.freezeForPinch）
+            NotificationCenter.default.post(name: PadCanvasView.pagePinchBegan, object: nil)
             onBegan?(anchor, scroll.contentSize)
         case .changed:
             onChanged?(gesture.scale)
         case .ended, .cancelled, .failed:
             scroll.panGestureRecognizer.isEnabled = true
             onEnded?(anchor, viewport)
+            NotificationCenter.default.post(name: PadCanvasView.pagePinchEnded, object: nil)
         default:
             break
         }
@@ -341,26 +344,52 @@ final class PDFZoomController: NSObject {
         #endif
     }
 
-    /// 页面按新的大小排好以后滚到 offset。排版要等一两帧：内容的宽度变成 contentWidth 了才算排好
+    /// 页面按新的大小排好以后滚到 offset。
+    ///
+    /// 新的大小要等这一轮刷新才排出来。等排好以后隔一帧再滚的话，中间那一帧是“新的大小、旧的滚动位置”：
+    /// 页面连同上面写的字先闪到别处再跳回来。所以盯着内容大小：它一变成新的（排版的当场，还没画到屏幕上）就滚过去，
+    /// 屏幕上看到的第一帧位置就是对的。之后一小段时间里内容的高度还可能再变（下面的页陆续排出来），变了再对一次
     func scroll(to offset: CGPoint, contentWidth: CGFloat) {
         #if os(iOS)
         scrollGeneration += 1
         let generation = scrollGeneration
-        func attempt(_ left: Int) {
-            guard generation == scrollGeneration, let scroll = scrollView else { return }
-            scroll.layoutIfNeeded()
-            if abs(scroll.contentSize.width - contentWidth) > 1, left > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { attempt(left - 1) }
-                return
-            }
-            let inset = scroll.adjustedContentInset
-            let maxX = max(-inset.left, scroll.contentSize.width - scroll.bounds.width + inset.right)
-            let maxY = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
-            scroll.setContentOffset(CGPoint(x: min(max(offset.x, -inset.left), maxX), y: min(max(offset.y, -inset.top), maxY)), animated: false)
+        guard let scroll = scrollView else { return }
+        pending = (offset, contentWidth)
+        sizeObservation = scroll.observe(\.contentSize) { [weak self] _, _ in self?.applyPending() }
+        applyPending()
+        // 手指开始拖、或者过了一会儿：不再管
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, generation == self.scrollGeneration else { return }
+            self.applyPending()
+            self.endPending()
         }
-        DispatchQueue.main.async { attempt(12) }
         #endif
     }
+
+    #if os(iOS)
+    private var pending: (offset: CGPoint, contentWidth: CGFloat)?
+    private var sizeObservation: NSKeyValueObservation?
+
+    private func applyPending() {
+        guard let pending, let scroll = scrollView else { return }
+        if scroll.isTracking || scroll.isDragging { endPending(); return }
+        // 内容还是旧的大小：等它变
+        guard abs(scroll.contentSize.width - pending.contentWidth) <= 1 else { return }
+        let inset = scroll.adjustedContentInset
+        let maxX = max(-inset.left, scroll.contentSize.width - scroll.bounds.width + inset.right)
+        let maxY = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+        let target = CGPoint(x: min(max(pending.offset.x, -inset.left), maxX), y: min(max(pending.offset.y, -inset.top), maxY))
+        if abs(target.x - scroll.contentOffset.x) > 0.5 || abs(target.y - scroll.contentOffset.y) > 0.5 {
+            scroll.setContentOffset(target, animated: false)
+        }
+    }
+
+    private func endPending() {
+        pending = nil
+        sizeObservation?.invalidate()
+        sizeObservation = nil
+    }
+    #endif
 }
 
 #if os(iOS)
