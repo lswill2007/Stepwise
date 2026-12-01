@@ -505,28 +505,41 @@ private extension View {
 /// 手写区写长了以后，题目滚出屏幕，要来回滚着看题。题目这一段（题号、题干、题目、图）滚到页面顶上就停在那里，
 /// 下面的手写区、批改接着往上滚，从它后面过去；这道题快滚完时题目再跟着一起滚走，换下一道题的题目贴上来。
 /// 只挪画出来的位置（visualEffect），排版不变：滚动时不刷新页面，记“看到哪里”的位置也不受影响。
-/// 题目很长时只留下面的一截（最多占屏幕高度的 maxShare），不然手写区没地方了；往上滚还是能看到整道题
+/// 题目不太长（不超过屏幕高度的 fullShare）就整道贴着；再长只留下面的一截（屏幕高度的 maxShare），
+/// 不然手写区没地方了。往上滚还是能看到整道题
 enum QuestionPin {
     static let padTop: CGFloat = 10
     static let padBottom: CGFloat = 12
     /// 垫的纸左右多出来一点：盖住手写区的边框
     static let sideBleed: CGFloat = 16
+    /// 题目不超过屏幕高度的这么多：整道贴着，一行也不切
+    static let fullShare: CGFloat = 0.6
+    /// 更长的题目只留下面这么高的一截
     static let maxShare: CGFloat = 0.45
     /// 贴着的题目下面至少还露出这道题这么高，再少就跟着滚走
     static let keepBelow: CGFloat = 90
+    /// 盖在切掉的那一截上面的纸有多高（导航栏连同状态栏不到这么高）
+    static let coverHeight: CGFloat = 240
 
-    /// 题目这一段要往下挪多少才贴在顶上；没滚到顶、不用贴时为 0
+    struct Placement {
+        /// 题目这一段要往下挪多少才贴在顶上；没滚到顶、不用贴时为 0
+        var offset: CGFloat = 0
+        /// 贴着的时候上面切掉多高（太长的题目）；整道贴着为 0
+        var cut: CGFloat = 0
+        var pinned: Bool { offset > 0 }
+    }
+
     /// - Parameter blockHeight: 这道题整块多高
-    static func offset(_ proxy: GeometryProxy, blockHeight: CGFloat, space: String) -> CGFloat {
+    static func place(_ proxy: GeometryProxy, blockHeight: CGFloat, space: String) -> Placement {
         // 页面看得见的那一块（导航栏下面）在题目这一段自己的坐标里的位置
-        guard let view = proxy.bounds(of: .scrollView), view.height > 0, blockHeight > 0 else { return 0 }
+        guard let view = proxy.bounds(of: .scrollView), view.height > 0, blockHeight > 0 else { return Placement() }
         let height = proxy.size.height
         // 太高的题目：上面这一截照常滚出去，只留下面一截贴着
-        let hidden = max(0, height - max(140, view.height * maxShare))
-        let travel = view.minY - hidden
-        guard travel > 0 else { return 0 }
+        let cut = height <= view.height * fullShare ? 0 : max(0, height - max(140, view.height * maxShare))
+        let travel = view.minY - cut
+        guard travel > 0 else { return Placement() }
         let room = blockHeight - proxy.frame(in: .named(space)).maxY - keepBelow
-        return max(0, min(travel, room))
+        return Placement(offset: max(0, min(travel, room)), cut: cut)
     }
 }
 
@@ -602,8 +615,29 @@ struct QuestionBlock: View {
                 .padding(.horizontal, -QuestionPin.sideBleed)
             }
             .visualEffect { [blockHeight] content, proxy in
-                let offset = QuestionPin.offset(proxy, blockHeight: blockHeight, space: Self.space)
-                return content.offset(y: offset).opacity(offset > 0 ? 1 : 0)
+                let pin = QuestionPin.place(proxy, blockHeight: blockHeight, space: Self.space)
+                return content.offset(y: pin.offset).opacity(pin.pinned ? 1 : 0)
+            }
+    }
+
+    /// 太长的题目贴着时，上面切掉的那一截正好在导航栏后面：导航栏是半透明的，切掉的题目会从标题后面透出来，
+    /// 看着像题目被标题挡住了。在切口上面盖一张纸，导航栏后面就是干净的纸色，和不长的题目贴着时一样
+    private var pinCover: some View {
+        Color.clear
+            .overlay(alignment: .top) {
+                ZStack {
+                    Ink.paper
+                    if inCard { Color.secondary.opacity(0.04) }
+                }
+                .frame(height: QuestionPin.coverHeight)
+                .padding(.horizontal, -QuestionPin.sideBleed)
+                .offset(y: -QuestionPin.coverHeight)
+            }
+            .allowsHitTesting(false)
+            .visualEffect { [blockHeight] content, proxy in
+                let pin = QuestionPin.place(proxy, blockHeight: blockHeight, space: Self.space)
+                // 跟着题目一起挪，盖在切口（离题目顶端 cut）上面
+                return content.offset(y: pin.offset + pin.cut).opacity(pin.pinned && pin.cut > 0 ? 1 : 0)
             }
     }
 
@@ -630,10 +664,11 @@ struct QuestionBlock: View {
                 .padding(.top, QuestionPin.padTop)
                 .padding(.bottom, QuestionPin.padBottom)
                 .visualEffect { [blockHeight] content, proxy in
-                    content.offset(y: QuestionPin.offset(proxy, blockHeight: blockHeight, space: Self.space))
+                    content.offset(y: QuestionPin.place(proxy, blockHeight: blockHeight, space: Self.space).offset)
                 }
                 // 垫的纸放在挪位置的外面、自己跟着挪：放在里面的话它量到的是挪过以后的位置，以为没贴着
                 .background { pinBackdrop }
+                .overlay { pinCover }
                 // 贴在顶上时四周留的边不占排版的位置
                 .padding(.top, -QuestionPin.padTop)
                 .padding(.bottom, -QuestionPin.padBottom)

@@ -1541,6 +1541,9 @@ struct NotebookCanvas: UIViewRepresentable {
         canvas.isOpaque = false
         canvas.overrideUserInterfaceStyle = .light
         canvas.isScrollEnabled = false
+        // 画布本身是个滚动视图，滚到导航栏后面时系统可以给它留出导航栏那么高的边，里面的笔迹会跟着挪。
+        // 模拟器里没见到它留边（内容大小是 0），真机上没法确认；画布不自己滚动，本来就不该留，明确关掉
+        canvas.contentInsetAdjustmentBehavior = .never
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
         canvas.overflow = overflow
