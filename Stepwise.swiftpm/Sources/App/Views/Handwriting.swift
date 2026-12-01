@@ -1397,16 +1397,68 @@ final class HandwritingModel: ObservableObject {
         tools.finishAsk()
     }
 
-    /// 某一行（横线行，从 1 开始）里笔迹的左右范围；这一行没写字时为 nil
-    func inkSpan(inRow row: Int) -> ClosedRange<CGFloat>? {
+    /// 某一行（横线行，从 1 开始）里笔迹的左右范围；这一行没写字时为 nil。
+    /// part：分栏写时只要这一行从左数的第几块（见 inkParts）；nil、这一行没分块、块数对不上时是整行
+    func inkSpan(inRow row: Int, part: Int? = nil) -> ClosedRange<CGFloat>? {
+        let parts = inkColumns(inRow: row)
+        guard let first = parts.first, let last = parts.last else { return nil }
+        if let part, let found = parts.first(where: { $0.column == part }) { return found.range }
+        return first.range.lowerBound...last.range.upperBound
+    }
+
+    /// 第 2 栏、第 3 栏…各从哪里开始（没分栏写时为空）。至少有两行分了块才算分栏：
+    /// 只有一行中间空得大（“x=3    或    x=5”）不算，别的缩进着写的行不会被当成右边一栏
+    private func columnStarts() -> [CGFloat] {
+        guard !drawing.strokes.isEmpty else { return [] }
+        let bounds = drawing.bounds
+        let first = RuledPaper.row(at: bounds.minY)
+        let split = (first...max(first, RuledPaper.row(at: bounds.maxY))).map { inkParts(inRow: $0) }.filter { $0.count > 1 }
+        guard split.count >= 2 else { return [] }
+        var starts: [CGFloat] = []
+        while true {
+            let xs = split.compactMap { $0.count > starts.count + 1 ? $0[starts.count + 1].lowerBound : nil }.sorted()
+            guard !xs.isEmpty else { break }
+            starts.append(xs[xs.count / 2])
+        }
+        return starts
+    }
+
+    /// 某一行的几块各在第几栏（从 0 开始，手写图上印成 a、b、c）。分栏写时右边一栏里单独占一行的内容也算在它那一栏，
+    /// 不然转写成文字以后分不清它接在哪一栏后面
+    func inkColumns(inRow row: Int) -> [(column: Int, range: ClosedRange<CGFloat>)] {
+        let starts = columnStarts()
+        var result: [(column: Int, range: ClosedRange<CGFloat>)] = []
+        for (i, part) in inkParts(inRow: row).enumerated() {
+            let column = starts.isEmpty ? i : starts.filter { $0 <= part.lowerBound + 40 }.count
+            result.append((max(column, (result.last?.column ?? -1) + 1), part))
+        }
+        return result
+    }
+
+    /// 同一行上隔得这么远的笔迹算两块：分成左右几栏写的时候，一行横线上其实是各栏里不相干的两步
+    static let partGap: CGFloat = 60
+
+    /// 某一行里的笔迹从左到右分成几块（中间空了 partGap 以上才分开）；一般只有一块，这一行没写字时为空
+    func inkParts(inRow row: Int) -> [ClosedRange<CGFloat>] {
         let band = CGRect(x: -10_000, y: RuledPaper.top(ofRow: row) + 6, width: 20_000, height: RuledPaper.lineSpacing - 12)
         var hits = drawing.strokes.map(\.renderBounds).filter { $0.intersects(band) }
         // 跨好几行的长笔画（竖线、大括号）不算这一行的字，除非这一行只有它
         let short = hits.filter { $0.height < RuledPaper.lineSpacing * 2.5 }
         if !short.isEmpty { hits = short }
-        guard let first = hits.first else { return nil }
-        let union = hits.dropFirst().reduce(first) { $0.union($1) }
-        return union.minX...union.maxX
+        var parts: [ClosedRange<CGFloat>] = []
+        for rect in hits.sorted(by: { $0.minX < $1.minX }) {
+            if let last = parts.last, rect.minX - last.upperBound < Self.partGap {
+                parts[parts.count - 1] = last.lowerBound...max(last.upperBound, rect.maxX)
+            } else {
+                parts.append(rect.minX...rect.maxX)
+            }
+        }
+        return parts
+    }
+
+    /// 手写图上、批改标注里第几块的记号：a、b、c…
+    static func partLetter(_ part: Int) -> String {
+        String(UnicodeScalar(UInt8(97 + min(max(part, 0), 25))))
     }
 
     func addSpace() {
@@ -1565,15 +1617,31 @@ final class HandwritingModel: ObservableObject {
                 .font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold),
                 .foregroundColor: UIColor.gray
             ]
+            let small: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: UIColor.gray
+            ]
             for row in firstRow...lastRow {
                 let bottom = RuledPaper.top(ofRow: row) + spacing - top
                 UIColor(red: 0.62, green: 0.72, blue: 0.86, alpha: 0.6).setFill()
                 // fill(_:) 默认是 copy 混合，半透明颜色会变成很深的线；要 normal 才是浅色横线
                 context.fill(CGRect(x: gutter, y: bottom - 0.5, width: area.width, height: 1), blendMode: .normal)
-                let label = "\(row)" as NSString
-                let labelSize = label.size(withAttributes: attributes)
-                label.draw(at: CGPoint(x: gutter - 8 - labelSize.width, y: bottom - spacing / 2 - labelSize.height / 2),
-                           withAttributes: attributes)
+                // 分栏写的行：这一行上隔得远的几块各有自己的记号（3a、3b…），第一块的印在左边行号的位置，
+                // 后面的印在那一块前面的空白里。模型按记号指出是哪一块，批注就只标那一块
+                let parts = inkColumns(inRow: row)
+                let split = parts.count > 1 && parts.first?.column == 0
+                let label = (split ? "\(row)a" : "\(row)") as NSString
+                let attrs = split ? small : attributes
+                let labelSize = label.size(withAttributes: attrs)
+                label.draw(at: CGPoint(x: gutter - (split ? 5 : 8) - labelSize.width, y: bottom - spacing / 2 - labelSize.height / 2),
+                           withAttributes: attrs)
+                // 右边一栏里单独占一行的：左边照常印行号，它前面再印自己的记号
+                for part in parts where part.column > 0 {
+                    let tag = "\(row)\(Self.partLetter(part.column))" as NSString
+                    let tagSize = tag.size(withAttributes: small)
+                    tag.draw(at: CGPoint(x: part.range.lowerBound - left + gutter - 8 - tagSize.width,
+                                         y: bottom - spacing / 2 - tagSize.height / 2), withAttributes: small)
+                }
             }
             UIColor.gray.withAlphaComponent(0.4).setFill()
             context.fill(CGRect(x: gutter - 2, y: 0, width: 1, height: size.height), blendMode: .normal)
@@ -2840,7 +2908,10 @@ final class HandwritingModel: ObservableObject {
     var onEraserTouch: ((CGPoint) -> Void)?
     func addSpace() {}
     func redrawSoon() {}
-    func inkSpan(inRow row: Int) -> ClosedRange<CGFloat>? { nil }
+    func inkSpan(inRow row: Int, part: Int? = nil) -> ClosedRange<CGFloat>? { nil }
+    func inkParts(inRow row: Int) -> [ClosedRange<CGFloat>] { [] }
+    func inkColumns(inRow row: Int) -> [(column: Int, range: ClosedRange<CGFloat>)] { [] }
+    static func partLetter(_ part: Int) -> String { "" }
     func exportJPEG(highlight: CGRect? = nil) -> Data? { nil }
     func shiftStrokes(below y: CGFloat, by dy: CGFloat) {}
 }

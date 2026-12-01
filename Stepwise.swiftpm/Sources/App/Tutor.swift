@@ -303,6 +303,7 @@ enum Tutor {
 
             - 手写图片左边的灰色数字是行号，只给程序定位用，我在页面上看不到。判 wrong 时，在反馈的最后为每一处需要改的地方单独写一行 <mark line="行号">一句话说清这里哪里需要再看、为什么</mark>，行号是出错的那一行左边的数字，按从上到下的顺序写，最多 3 处；说明里的公式用 $...$ 包住，但不要直接给出正确答案；判 correct 时不要写 mark。
             - 这些地方会在我的手写上用红色波浪线标出，按 mark 的先后依次标上 ①②③。反馈里提到它们时直接用 ①②③ 指代（例如“① 这里的符号再看看”），也可以引用我写的式子；不要说“第几行”，也不要提行号，mark 的说明里也一样。
+            - 我有时把纸分成左右几栏来写：每一栏各自从上往下写，写完一栏再写旁边一栏。这时同一行横线上隔得很远的几块其实是不同栏里互不相干的步骤，这样的行上每一块前面各有一个灰色记号（如 3a、3b，a 是最左边一栏，b 是第二栏；右边一栏里单独占一行的内容前面也有，如 5b）。看到这样的记号就按栏来读：先把一栏从上读到下，再读下一栏，不要横着把两栏连成一个式子。mark 里的行号写出错那一块的记号（如 line="3b"），红色波浪线就只标那一块。
             """
         }
         return s
@@ -317,6 +318,7 @@ enum Tutor {
         - 只照抄，写错的也照抄，不要改正、不要补步骤、不要解题、不要评价。
         - 看不清的字写成 [?]；划掉的内容写成 ~~划掉的内容~~。
         - 同一行左边没有行号时，接在上一行后面。
+        - 有的行上隔得很远的几块各有自己的灰色记号（如 3a、3b），右边的一块前面也可能单独有一个（如 5b）：学生分成左右几栏在写，这几块互不相干。每一块单独抄成一行，开头写它自己的记号（有记号的用记号，不用左边的行号），例如 “3a: $x=2$” 和 “3b: $y=5$”，不要连成一个式子。
         - 只输出转写结果，不要任何其他说明。如果图片里没有手写内容，只输出“（空白）”。
         """, """
         You transcribe handwriting. The image is a student's handwritten math answer; the gray numbers on the left are line numbers.
@@ -325,6 +327,7 @@ enum Tutor {
         - Copy only. Copy mistakes as written; don't correct them, add steps, solve or comment.
         - Write anything illegible as [?]; write crossed-out content as ~~crossed out~~.
         - If a line has no line number on its left, append it to the previous line.
+        - On some lines, pieces that are far apart each have their own gray tag (e.g. 3a, 3b), and a piece on the right may have one on its own (e.g. 5b): the student is writing in side-by-side columns and the pieces are unrelated. Copy each piece as its own line starting with its own tag (use the tag rather than the line number on the left when there is one), e.g. "3a: $x=2$" and "3b: $y=5$"; don't join them into one expression.
         - Output only the transcription, nothing else. If there is no handwriting, output only "(blank)".
         """)
     }
@@ -349,12 +352,12 @@ enum Tutor {
     /// 检查时附在作答前面：说明下面是转写，个别字可能认错
     static func transcribedAnswer(_ text: String) -> String {
         pick("""
-        【我的手写作答】（由识字程序逐行转写，每行开头是手写图片左边的行号；个别字符可能认错，[?] 表示看不清）
+        【我的手写作答】（由识字程序逐行转写，每行开头是手写图片左边的行号；个别字符可能认错，[?] 表示看不清；行号带字母的说明我分成左右几栏在写：不带字母和带 a 的是最左边一栏，带 b 的是第二栏，依此类推；每一栏各自从上往下读，读完一栏再读下一栏，同一个行号的 a、b 不是同一个式子）
         \(text)
 
         如果某处更像是转写认错（例如 [?]、字形相近的 1/l、x/×、2/z 混淆）而不是我写错，不要因此判错；真看不清会影响判断时，在反馈里请我把那一处写清楚。
         """, """
-        [My handwritten answer] (transcribed line by line by a text-recognition step; each line starts with the line number to the left of the handwriting; a character may be misread, and [?] means illegible)
+        [My handwritten answer] (transcribed line by line by a text-recognition step; each line starts with the line number to the left of the handwriting; a character may be misread, and [?] means illegible; a letter after a number means I wrote in side-by-side columns: lines with no letter or with a are the leftmost column, b the second column, and so on; read each column top to bottom, one column after another, and never join the a and b pieces of the same number into one expression)
         \(text)
 
         If something looks more like a transcription misread (e.g. [?], or look-alikes such as 1/l, x/×, 2/z) than my own mistake, don't judge wrong because of it; if it truly can't be read and that matters, ask me in the feedback to write that part more clearly.
@@ -701,17 +704,23 @@ enum Tutor {
         return (display.trimmingCharacters(in: .whitespacesAndNewlines), found)
     }
 
-    /// 取出批改里的 <mark line="3">短评</mark>，返回去掉标签后的反馈
+    /// 取出批改里的 <mark line="3">短评</mark>（分栏写的行是 line="3b"），返回去掉标签后的反馈
     static func extractMarks(_ text: String) -> (text: String, marks: [InkMark]) {
-        let pattern = #"<mark\s+line\s*=\s*["'“”]?\s*(\d+)\s*["'“”]?\s*>([\s\S]*?)</mark>"#
+        let pattern = #"<mark\s+line\s*=\s*["'“”]?\s*(\d+)\s*([A-Za-z])?\s*["'“”]?\s*>([\s\S]*?)</mark>"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return (text, []) }
         let ns = text as NSString
         var marks: [InkMark] = []
         for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
             guard let line = Int(ns.substring(with: match.range(at: 1))), line > 0 else { continue }
-            let note = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let note = ns.substring(with: match.range(at: 3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            // 行号后面的字母：这一行从左数的第几块（a 是第一块）
+            var part: Int?
+            if match.range(at: 2).location != NSNotFound,
+               let letter = ns.substring(with: match.range(at: 2)).lowercased().unicodeScalars.first {
+                part = Int(letter.value) - 97
+            }
             // 短评里可以有公式，太长才截断，免得把公式截成两半
-            marks.append(InkMark(line: line, note: note.count > 80 ? clip(note, 80) : note))
+            marks.append(InkMark(line: line, note: note.count > 80 ? clip(note, 80) : note, part: part))
         }
         let stripped = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "")
         return (stripped.trimmingCharacters(in: .whitespacesAndNewlines), Array(marks.prefix(3)))

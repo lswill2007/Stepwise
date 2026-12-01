@@ -966,7 +966,7 @@ struct QuestionBlock: View {
         if region == nil, model.askRegionVisible, let selected = MarginNotes.selected(items, selectedNote), selected.kind == .chat {
             region = selected.region?.rect
         }
-        return InkAnnotations(marks: marks, region: region, span: model.inkSpan(inRow:))
+        return InkAnnotations(marks: marks, region: region, span: { model.inkSpan(inRow: $0, part: $1) })
             // 手写纸一直是白的，批注用浅色模式的红笔、蓝笔
             .environment(\.colorScheme, .light)
     }
@@ -993,7 +993,10 @@ struct QuestionBlock: View {
         let hit = Self.visibleMarks(verdict).filter { item in
             let top = RuledPaper.top(ofRow: item.mark.line)
             // 这一行和它下面的波浪线
-            return point.y >= top - 4 && point.y <= top + spacing + 12
+            guard point.y >= top - 4 && point.y <= top + spacing + 12 else { return false }
+            // 分栏写时只标了这一行的一块：橡皮擦到这一块才算，擦旁边那一栏的字不动它
+            guard item.mark.part != nil, let range = model.inkSpan(inRow: item.mark.line, part: item.mark.part) else { return true }
+            return point.x >= range.lowerBound - 40 && point.x <= range.upperBound + 40
         }
         guard !hit.isEmpty else { return }
         store.mutate(setID, qID) { q in
@@ -1304,18 +1307,19 @@ struct InkAnnotations: View {
 
     let marks: [Numbered]
     let region: CGRect?
-    /// 某一行笔迹的左右范围
-    let span: (Int) -> ClosedRange<CGFloat>?
+    /// 某一行笔迹的左右范围；第二个参数是分栏写时这一行的第几块（nil 是整行）
+    let span: (Int, Int?) -> ClosedRange<CGFloat>?
 
     var body: some View {
         Canvas { context, size in
             let spacing = RuledPaper.lineSpacing
-            // 同一行的几处批注只画一道波浪线，序号并排
-            let rows = Dictionary(grouping: marks, by: \.mark.line)
-            for (line, items) in rows {
+            // 同一行（分栏写时是同一行的同一块）的几处批注只画一道波浪线，序号并排
+            let rows = Dictionary(grouping: marks) { [$0.mark.line, $0.mark.part ?? -1] }
+            for (key, items) in rows {
+                let line = key[0]
                 let rowTop = RuledPaper.top(ofRow: line)
                 guard rowTop < size.height else { continue }
-                let range = span(line) ?? 40...(size.width * 0.5)
+                let range = span(line, items.first?.mark.part) ?? 40...(size.width * 0.5)
                 let x0 = max(30, range.lowerBound)
                 let x1 = min(size.width - 8, max(range.upperBound, x0 + 40))
                 let y = rowTop + spacing + 2

@@ -72,6 +72,8 @@ struct ReplyFollowUp: Codable, Equatable {
 struct InkMark: Codable, Equatable {
     var line: Int
     var note: String
+    /// 分栏写时是这一行从左数的第几块（从 0 开始，手写图上印的 a、b、c）；nil 是整行
+    var part: Int?
 }
 
 /// 手写区里的一块地方
