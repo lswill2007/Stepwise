@@ -528,17 +528,16 @@ private extension View {
 /// 手写区写长了以后，题目滚出屏幕，要来回滚着看题。题目这一段（题号、题干、题目、图）滚到页面顶上就停在那里，
 /// 下面的手写区、批改接着往上滚，从它后面过去；这道题快滚完时题目再跟着一起滚走，换下一道题的题目贴上来。
 /// 只挪画出来的位置（visualEffect），排版不变：滚动时不刷新页面，记“看到哪里”的位置也不受影响。
-/// 题目不太长（不超过屏幕高度的 fullShare）就整道贴着；再长只留下面的一截（屏幕高度的 maxShare），
-/// 不然手写区没地方了。往上滚还是能看到整道题
+/// 只要下面还剩得出写字的地方（writeRoom）就整道贴着，一行也不切；再长才把最上面的一截滚出去、
+/// 留下面尽量多的一截贴着（切掉的那一截在导航栏后面，看着像被标题挡住，所以能不切就不切）。往上滚还是能看到整道题
 enum QuestionPin {
     static let padTop: CGFloat = 10
     static let padBottom: CGFloat = 12
     /// 垫的纸左右多出来一点：盖住手写区的边框
     static let sideBleed: CGFloat = 16
-    /// 题目不超过屏幕高度的这么多：整道贴着，一行也不切
-    static let fullShare: CGFloat = 0.6
-    /// 更长的题目只留下面这么高的一截
-    static let maxShare: CGFloat = 0.45
+    /// 贴着的题目下面至少给手写区留这么高：这个高度和屏幕高度的 writeShare，取大的
+    static let writeRoom: CGFloat = 240
+    static let writeShare: CGFloat = 1.0 / 3
     /// 贴着的题目下面至少还露出这道题这么高，再少就跟着滚走
     static let keepBelow: CGFloat = 90
     /// 盖在切掉的那一截上面的纸有多高（导航栏连同状态栏不到这么高）
@@ -557,8 +556,9 @@ enum QuestionPin {
         // 页面看得见的那一块（导航栏下面）在题目这一段自己的坐标里的位置
         guard let view = proxy.bounds(of: .scrollView), view.height > 0, blockHeight > 0 else { return Placement() }
         let height = proxy.size.height
-        // 太高的题目：上面这一截照常滚出去，只留下面一截贴着
-        let cut = height <= view.height * fullShare ? 0 : max(0, height - max(140, view.height * maxShare))
+        // 贴着的题目最多这么高；更高的：最上面超出的一截照常滚出去，剩下的贴着
+        let limit = max(140, view.height - max(writeRoom, view.height * writeShare))
+        let cut = max(0, height - limit)
         let travel = view.minY - cut
         guard travel > 0 else { return Placement() }
         let room = blockHeight - proxy.frame(in: .named(space)).maxY - keepBelow
