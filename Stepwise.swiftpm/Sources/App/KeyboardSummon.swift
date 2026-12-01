@@ -192,6 +192,8 @@ private struct KeyboardSummonerView: UIViewRepresentable {
             KeyboardSummon.start()
             // 系统键盘出不来时，App 自己的输入面板顶上（见 InputPanel.swift）
             InputPanelController.shared.start()
+            // 用笔写字时手掌、手指碰到屏幕不算（见 PalmGuard.swift）
+            PalmGuard.install(on: window)
             let tap = SummonTap(target: self, action: #selector(doubleTapped(_:)))
             window.addGestureRecognizer(tap)
             self.tap = tap

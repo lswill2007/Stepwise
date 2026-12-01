@@ -202,6 +202,8 @@ final class PadCanvasView: PKCanvasView {
     /// 书写手势挂在哪个视图上（笔记的涂鸦层挂在下面的文字上），看触摸的也挂在那里
     private func syncTouchWatcher() {
         guard let target = drawingGestureRecognizer.view else { return }
+        // 防误触收走手掌时认得出书写手势，不去拦它（见 PalmGuard.swift）
+        drawingGestureRecognizer.name = PalmGuard.drawingGestureName
         // 笔记的涂鸦层：笔落在下面的文字上，那里（连同里面每一层）也不让“随手写”开始
         if !target.isDescendant(of: self) {
             target.blockScribbleInSubtree()
@@ -2644,6 +2646,7 @@ struct InkOptionsDismissLayer: View {
 /// 当前工具的参数：笔（颜色、笔型、粗细、压力灵敏度、笔尖扁平度、稳定性），荧光笔（颜色、粗细、不透明度），橡皮（方式、大小）
 private struct InkOptionsPanel: View {
     @ObservedObject var tools: InkTools
+    @AppStorage(PalmGuard.storageKey) private var palmGuard = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2660,6 +2663,13 @@ private struct InkOptionsPanel: View {
             Divider()
             Toggle(isOn: $tools.allowFinger) {
                 Label("允许手指书写", systemImage: "hand.draw").font(.callout)
+            }
+            Toggle(isOn: $palmGuard) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("手指防误触", systemImage: "hand.raised.slash").font(.callout)
+                    Text("笔靠近屏幕、正在写、刚抬起时，手掌和手指碰到屏幕不算")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(16)

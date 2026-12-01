@@ -59,6 +59,8 @@
 "，以及 API Key、学习时间和各项设置" = ", plus API keys, study time and settings";
 "不透明度" = "Opacity";
 "允许手指书写" = "Allow Finger Drawing";
+"手指防误触" = "Palm Rejection";
+"笔靠近屏幕、正在写、刚抬起时，手掌和手指碰到屏幕不算" = "While the Pencil is near the screen, writing, or just lifted, palm and finger touches are ignored";
 "压力灵敏度" = "Pressure Sensitivity";
 "圆珠笔" = "Ballpoint";
 "圈出来问" = "Ask";
