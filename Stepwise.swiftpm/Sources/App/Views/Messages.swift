@@ -42,7 +42,7 @@ struct MessageRow: View {
             card(title: L("对了"), color: Ink.red)
 
         case .verdictWrong:
-            card(title: PenMark.needsWorkTitle, color: Ink.red)
+            card(title: message.isOnTrack ? PenMark.onTrackTitle : PenMark.needsWorkTitle, color: message.isOnTrack ? Ink.blue : Ink.red)
 
         case .hint:
             card(title: message.isStuckHelp ? L("卡住的地方") : message.isNextStep ? L("下一步") : L("提示"), color: .secondary)

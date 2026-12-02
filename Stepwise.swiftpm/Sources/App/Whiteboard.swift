@@ -172,9 +172,10 @@ extension AppStore {
         var messages = [LLMMessage(role: .user, parts: [.image(image), .text(instruction)])]
         let options = RequestOptions(fast: purpose.isGrading && quickGrading)
         let modelName = client.config.model
-        // 检查：框选的手写先交给识图模型（Haiku）逐行转写，检查模型只看文字；转写失败时照旧发图片。
+        // 检查模型自己看框选的手写图片（先转写成文字再检查，认错的字多，对的也会被判错）；
+        // 只有检查模型看不了图时，才先交给识图模型（Haiku）逐行转写。
         // 提问不转写：问的可能是图形、示意图，文字表达不了
-        let reader = question == nil ? handwritingReader() : nil
+        let reader = question == nil && !ModelInfo.likelyVision(client.config.model) ? handwritingReader() : nil
 
         boardTasks[boardID] = Task { [weak self] in
             var full = ""
@@ -254,17 +255,17 @@ extension Tutor {
         请像老师坐在旁边一样帮我检查：
         - 先认清题目和我写的每一步。看不清的地方直接说哪里看不清（引用附近写的内容），不要猜。
         - 第一行只输出 <verdict>correct</verdict>、<verdict>wrong</verdict> 或 <verdict>unsure</verdict>（只给程序用，我看不到）：结果和必要的过程都对判 correct；有错判 wrong；只有题目还没开始做、没写完、或者看不清没法判断，判 unsure。
-        - 然后在 <reply>…</reply> 里写给我的反馈，2–5 句：做对的步骤一句带过；出问题的地方说清是哪一步、为什么不对、该从哪里检查，不要直接给出这一步的正确结果，也不要给完整解法。只有题目时，给一个思路方向的提示，不要解出来；没写完时，确认已经写的对不对，再提示下一步往哪个方向想。
-        - 语气平和，不要用“错了”开头，不要说教。
-        \(lines ? "- 判 wrong 时，在 </reply> 后面为每一处需要改的地方单独写一行 <comment line=\"行号\">一句话说清这一行哪里要再看、为什么</comment>，行号是图片左边的数字，按从上到下的顺序写，最多 4 处；不要给出正确答案。判 correct 时不写 comment。这些地方会在白板上用红色波浪线标出，按 comment 的先后标上 ①②③④；<reply> 里提到它们时直接用 ①②③④ 指代，或者引用我写的式子，不要说“第几行”，comment 里也一样。\n" : "")标签外面不要写其他内容。
+        - 然后在 <reply>…</reply> 里写给我的反馈，要短、要直接，2–4 句话加必要的算式：有错时第一句直接指出最先出错的那一步、错在哪（引用我写的式子），不要先表扬、不要复述做对的步骤；然后另起一行，以“\(nextStepLabel)”开头，写出这一步改正后的式子，改正以后不是一眼就能看出怎么接着算的，把紧接着的那一步算式也写出来（单独成行写成 $$...$$）。没写完时，一句话确认已经写的没问题，再以“\(nextStepLabel)”开头写出下一步的算式。只有题目时，说从哪里入手并写出第一步。“下一步”只写到紧接着的那一步，不要一路算到最终答案。
+        - 不要因为字迹判错：潦草的地方结合上下文按最说得通的读法来读，同一个字既能读成对的也能读成错的，就按对的读。不要说教。
+        \(lines ? "- 判 wrong 时，在 </reply> 后面为每一处需要改的地方单独写一行 <comment line=\"行号\">一句话说清这一行错在哪</comment>，行号是图片左边的数字，按从上到下的顺序写，最多 4 处；怎么改写在 <reply> 的“下一步”里，这里不用重复。判 correct 时不写 comment。这些地方会在白板上用红色波浪线标出，按 comment 的先后标上 ①②③④；<reply> 里提到它们时直接用 ①②③④ 指代，或者引用我写的式子，不要说“第几行”，comment 里也一样。\n" : "")标签外面不要写其他内容。
         """, """
         The image is handwriting I selected on my whiteboard. It may contain a question, my working, or both.\(lines ? " The gray numbers on the left of the image are line numbers, only for you to locate things; I can't see them on my whiteboard, so don't mention them." : "")
         Please check it like a teacher sitting next to me:
         - First read the question and each step I wrote. If something is unreadable, say which part you can't read (quote what's nearby); don't guess.
         - On the first line, output only <verdict>correct</verdict>, <verdict>wrong</verdict> or <verdict>unsure</verdict> (for the app; I won't see it): correct when the result and the necessary working are right; wrong when something is wrong; unsure when there is only a question with no working yet, the working is unfinished, or it can't be read.
-        - Then write your feedback to me inside <reply>…</reply>, 2–5 sentences: confirm correct steps briefly; for the step that goes wrong, say which step it is, why it doesn't work and where to look again, without giving the correct result of that step or the full solution. If there is only a question, give a hint about which direction to think in, without solving it; if the working is unfinished, confirm whether what's there is right, then hint at the direction for the next step.
-        - Keep the tone calm; don't open with "wrong" and don't lecture.
-        \(lines ? "- When the verdict is wrong, after </reply> write one separate line for each place that needs fixing: <comment line=\"line number\">one sentence on what to look at again in this line and why</comment>, using the numbers on the left of the image, in order from top to bottom, at most 4; don't give the correct answer. No comment when the verdict is correct. These places get a red wavy underline on the whiteboard, labeled ①②③④ in the order of the comments; in <reply>, refer to them as ①②③④ or quote what I wrote, never as \"line 3\", and the same in the comments.\n" : "")Write nothing outside the tags.
+        - Then write your feedback to me inside <reply>…</reply>, short and direct, 2–4 sentences plus the necessary expressions. If something is wrong, the first sentence names the first step that goes wrong and what is wrong with it (quote what I wrote), with no praise first and no recap of the correct steps; then, on a new line starting with "\(nextStepLabel)", write the corrected version of that step, and if it is not obvious how to continue from there, also the expression for the step right after it (on its own line as $$...$$). If the working is unfinished, confirm in one sentence that what's there is fine, then write the expression for the next step after "\(nextStepLabel)". If there is only a question, say where to start and write the first step. The "next step" goes only as far as the very next step; don't carry on to the final answer.
+        - Never judge wrong because of penmanship: read messy writing the way that makes sense in context, and if a character could be read either as right or as wrong, read it as right. Don't lecture.
+        \(lines ? "- When the verdict is wrong, after </reply> write one separate line for each place that needs fixing: <comment line=\"line number\">one sentence on what is wrong in this line</comment>, using the numbers on the left of the image, in order from top to bottom, at most 4; how to fix it goes in the next-step part of <reply>, so don't repeat it here. No comment when the verdict is correct. These places get a red wavy underline on the whiteboard, labeled ①②③④ in the order of the comments; in <reply>, refer to them as ①②③④ or quote what I wrote, never as \"line 3\", and the same in the comments.\n" : "")Write nothing outside the tags.
         """)
     }
 

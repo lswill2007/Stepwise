@@ -335,7 +335,7 @@ struct PDFDocumentBuilder {
             let title: String
             switch m.kind {
             case .verdictCorrect: title = L("检查：对了")
-            case .verdictWrong: title = L("检查：找到要改的地方")
+            case .verdictWrong: title = m.isOnTrack ? L("检查：接着往下写") : L("检查：找到要改的地方")
             case .hint: title = m.isStuckHelp ? L("卡住的地方") : m.isNextStep ? L("AI 写的下一步") : L("提示")
             case .chat: title = m.role == .user ? L("我问") : L("AI 回答")
             case .solution:

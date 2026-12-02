@@ -331,7 +331,7 @@ struct SettingsView: View {
         } header: {
             Text("还没学过的知识点")
         } footer: {
-            Text("AI 检查、提示、写下一步和给答案时不用这些知识点，改用你学过的方法。在 AI 回复下面点“没学过”会自动加到这里；学过以后向左滑删掉。")
+            Text("AI 检查和给答案时不用这些知识点，改用你学过的方法。在 AI 回复下面点“没学过”会自动加到这里；学过以后向左滑删掉。")
         }
     }
 
@@ -369,8 +369,8 @@ struct SettingsView: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("停笔多久后提醒看下一步")
-                    Text("做题时这么久没写字，就在按钮下面提醒可以让 AI 接着写出一步").font(.caption).foregroundStyle(.secondary)
+                    Text("停笔多久后提醒")
+                    Text("做题时这么久没写字，就在按钮下面提醒可以点“检查”看下一步怎么写").font(.caption).foregroundStyle(.secondary)
                 }
             }
         } header: {

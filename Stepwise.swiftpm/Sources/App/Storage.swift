@@ -184,6 +184,13 @@ enum ImageUtil {
         return ctx.makeImage() ?? image
     }
 
+    /// 检查模型直接看手写图片时：图很高（写得多）才从上到下切成几张，每张都按原来的清晰度发；
+    /// 整张发过去会被服务商按长边缩小，每行的字太小容易认错。不高的图原样一张
+    static func stripsForChecking(_ data: Data) -> [Data] {
+        guard let image = cgImage(from: data), image.height > 1500 else { return [data] }
+        return horizontalStrips(data, maxStrips: image.height > 2000 ? 3 : 2, bandsPerStrip: 1, minBands: 6)
+    }
+
     /// 写得多的手写图片切成上下几段，分头同时识别：识别时间主要花在模型逐字写出转写上，一段长的要等很久，
     /// 几段一起写快得多。只在整排像素都没有笔迹的空白处切（切不到字、分式、大括号），每段带着自己左边的行号；
     /// 笔迹不到 minBands 块（大约几行）或找不到空白时原样返回一张

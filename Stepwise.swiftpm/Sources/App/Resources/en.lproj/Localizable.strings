@@ -885,3 +885,15 @@
 "界面语言" = "Interface Language";
 "跟随系统" = "Same as System";
 "按钮、菜单、设置这些界面文字用的语言。默认跟随 iPad 的系统语言，也可以在这里单独选：选了马上换，并用新的语言重新显示一遍开始的说明。个别由系统显示的文字要重新打开 App 才会换。" = "The language of buttons, menus, settings and other interface text. It follows your iPad's system language by default, or you can choose one here: the change applies right away and the introduction is shown again in the new language. A few system-provided labels change only after you reopen the app.";
+
+/* 检查一个按钮：错处 + 下一步 */
+"写错了指出错在哪、怎么改；没写完告诉你下一步" = "Points out the mistake and how to fix it; if you're not finished, tells you the next step";
+"还没动笔" = "Nothing written yet";
+"正在想怎么开始…" = "Working out how to start…";
+"好一会儿没动笔了。不知道怎么开始的话，点“检查”看第一步怎么写。" = "You haven't written anything for a while. If you're not sure how to start, tap Check to see the first step.";
+"停在这里好一会儿了。写不下去的话，点“检查”看下一步怎么写。" = "You've been stopped here for a while. If you can't go on, tap Check to see the next step.";
+"接着往下写" = "Keep Going";
+"检查：接着往下写" = "Check: Keep Going";
+"停笔多久后提醒" = "Remind Me After a Pause";
+"做题时这么久没写字，就在按钮下面提醒可以点“检查”看下一步怎么写" = "If you haven't written for this long, a note under the buttons reminds you that Check shows the next step";
+"AI 检查和给答案时不用这些知识点，改用你学过的方法。在 AI 回复下面点“没学过”会自动加到这里；学过以后向左滑删掉。" = "When checking or giving solutions, the AI won't use these topics and will use methods you've learned instead. Tapping “Not Learned” under an AI reply adds the topic here; swipe left to remove it once you've learned it.";

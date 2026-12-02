@@ -43,13 +43,16 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var isNextStep: Bool { kind == .hint && hintLevel == Self.nextStepHintLevel }
     /// 按档次算的提示（思路 → 关键一步 → 下一步写什么）；旧版本的提示没有记档次，也算
     var isLeveledHint: Bool { kind == .hint && (hintLevel ?? 1) > 0 }
+    /// 检查的结果是“已经写的都对，只是还没做完”（kind 是 verdictWrong）：不算错，回复里写的是下一步怎么做
+    var onTrack: Bool?
+    var isOnTrack: Bool { kind == .verdictWrong && onTrack == true }
     /// 批改时标出的出错位置，画在手写区对应的那一行
     var marks: [InkMark]?
     /// 学生用橡皮擦掉的批注（marks 里的序号，从 0 开始）
     var erasedMarks: [Int]?
     /// 用笔圈出来提问时圈住的地方（手写区坐标）；问题和回答都记着，回答贴在页边
     var region: InkRegion?
-    /// 手写图片由识图模型（Haiku）逐行转写出的文字；有了它，检查、提示只发文字，不再发手写图片
+    /// 手写图片由识图模型（Haiku）逐行转写出的文字（只在检查模型看不了图时才转写）；有了它，检查只发文字，不再发手写图片
     var transcript: String?
     /// 对某条 AI 回复的追问（有疑问、没学过）：问题和回答都记着是针对哪一条，回答贴在页边
     var about: ReplyFollowUp?

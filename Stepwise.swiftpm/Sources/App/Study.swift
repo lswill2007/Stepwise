@@ -336,7 +336,7 @@ extension AppStore {
         for set in sets {
             for q in set.questions {
                 let week = q.messages.filter { $0.createdAt >= start && $0.createdAt < end }
-                let wrong = week.filter { $0.kind == .verdictWrong }.count
+                let wrong = week.filter { $0.kind == .verdictWrong && !$0.isOnTrack }.count
                 let hints = week.filter { $0.kind == .hint }.count
                 guard wrong + hints > 0 else { continue }
                 let title = set.noteID.flatMap { note($0)?.title } ?? set.title

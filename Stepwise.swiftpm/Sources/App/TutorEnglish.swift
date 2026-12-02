@@ -168,97 +168,39 @@ extension Tutor {
         """
     }
 
-    static func checkInstruction(lineNumbers: Bool) -> String {
-        guard AILanguage.isEnglish else { return checkInstructionZH(lineNumbers: lineNumbers) }
+    static func checkInstruction(lineNumbers: Bool, empty: Bool = false) -> String {
+        guard AILanguage.isEnglish else { return checkInstructionZH(lineNumbers: lineNumbers, empty: empty) }
+        if empty {
+            return """
+            I haven't written anything yet and don't know where to start.
+            On the first line, output only <verdict>unfinished</verdict> (this is for the app; I won't see it). From the second line on: say in one sentence where to start (which condition or method to use), then on a new line starting with "\(nextStepLabel)", write the expression for the first step on its own line as $$...$$, so I can copy it and carry on. Write only the first step; don't continue the calculation and don't give the final answer. No more than 3 sentences in total.
+            """
+        }
         var s = """
-        Please check my work (if there is an image, it is my handwritten answer). Like a teacher sitting next to me, go through it step by step in the order I wrote it, starting from the first step.
-        On the first line, output only <verdict>correct</verdict> or <verdict>wrong</verdict> (this is for the app; I won't see it). From the second line on, write your feedback to me:
-        - Go through the steps in order: briefly confirm the steps that are right (e.g. "The derivative in the first two lines is fine"), and stop to explain in detail at the first place where something goes wrong.
-        - For that step: say which step it is (quote what I wrote), which concept or calculation the problem is in and why it doesn't work, then point me to where I should check. Do not give the correct result of that step, and do not give the full solution.
-        - If later steps are wrong only because of that earlier step, don't pick them apart one by one; just say "once this step is fixed, redo the steps that follow". If there are other, separate problems later on, point them out too.
-        - Keep the tone calm and matter-of-fact, as if we are working through it together. Don't open with a verdict like "wrong" or "incorrect", and don't lecture; you can start with what I did well.
-        - Judge correct when the result and the necessary working are right: confirm it briefly and point out the key idea of the question.
-        - If the question asks for working and I only wrote the result, judge wrong and say which working still needs to be added.
-        - Be concise: a phrase for each correct step, and spend the words on the step that went wrong; 3–6 sentences overall.
+        Please check my work (if there is an image, it is my handwritten answer; read it directly). Verify it step by step in the order I wrote it, starting from the first step.
+        On the first line, output only the verdict (this is for the app; I won't see it), one of:
+        - <verdict>correct</verdict>: the result and the necessary working are right.
+        - <verdict>wrong</verdict>: a step is wrong (concept, formula or calculation), or the final result is wrong.
+        - <verdict>unfinished</verdict>: everything written so far is right, but the work isn't finished; this also covers a question that asks for working where I only wrote the result.
+        From the second line on, write your feedback to me. Keep it short and direct:
+        - If wrong: the first sentence names the first step that goes wrong and what is wrong with it, quoting what I wrote (e.g. "$(x+2)^2=x^2+4$ drops the middle term $4x$"). No praise first, no recap of the correct steps, no preamble, no lecture. Then, on a new line starting with "\(nextStepLabel)", tell me exactly what to do next: write the corrected version of that step; and if it is not obvious how to continue from there (a change of method, another condition to bring in, cases to split, a long expression), also write the expression for the step right after it. Put expressions on their own line as $$...$$, written so I can copy them and carry on.
+        - Don't mention later steps that are wrong only because of that step; if there are other, unrelated mistakes later on, name each in one sentence.
+        - If unfinished: one sentence confirming what I have is fine (quote the last expression I wrote), then likewise on a new line starting with "\(nextStepLabel)", say what to do next and write the expression for the next step.
+        - The "next step" goes only as far as the very next step (at most two or three closely linked lines). Don't carry on to the final answer unless that step is itself the last one.
+        - If correct: write one sentence only, naming the key idea of the question; don't copy my results back to me.
+        - Keep the whole feedback to 2–4 sentences plus the necessary expressions. Don't restate the question and don't lecture.
+        - Read the handwriting carefully and never judge wrong because of penmanship: where the writing is messy, read it the way that makes sense in context (the reading that fits the expressions before and after). If a character could be read either as right or as wrong, read it as right; if something truly can't be read and it matters, don't judge wrong: judge unfinished and ask me to write that part more clearly.
+        - If my method differs from the reference answer but the reasoning holds and the result is equivalent, it counts as correct.
         """
         if lineNumbers {
             s += """
 
-            - The gray numbers on the left of the handwriting image are line numbers, only for locating things; I can't see them on my page. When you judge wrong, at the end of the feedback write one separate line for each place that needs fixing: <mark line="line number">one sentence on what to look at again here and why</mark>, where the line number is the one to the left of the line with the problem, in order from top to bottom; at most 3 places. Wrap formulas in the note with $...$, but do not give the correct answer. When you judge correct, do not write any mark.
-            - These places get a red wavy underline in my handwriting, labeled ①②③ in the order of the marks. When the feedback refers to them, use ①②③ (e.g. "check the sign at ①"), or quote what I wrote; never say "line 3" or mention line numbers, in the mark notes either.
+            - The gray numbers on the left of the handwriting image are line numbers, only for locating things; I can't see them on my page. When you judge wrong, at the end of the feedback write one separate line for each place that is wrong: <mark line="line number">one sentence on what is wrong here</mark>, where the line number is the one to the left of the line with the mistake, in order from top to bottom; at most 3 places. Wrap formulas in the note with $...$; how to fix it goes in the "next step" part, so don't repeat it in the mark. When you judge correct or unfinished, do not write any mark.
+            - These places get a red wavy underline in my handwriting, labeled ①②③ in the order of the marks. When the feedback refers to them, use ①②③ (e.g. "the minus sign is lost at ①"), or quote what I wrote; never say "line 3" or mention line numbers, in the mark notes either.
             - I sometimes split the page into side-by-side columns: each column is written top to bottom, and I finish one column before starting the next. Then pieces far apart on the same ruled line are unrelated steps from different columns, and on such lines each piece has its own gray tag in front of it (e.g. 3a, 3b; a is the leftmost column, b the second; a piece that sits alone on its line in a right-hand column is tagged too, e.g. 5b). When you see such tags, read by column: one column top to bottom, then the next; don't join two columns across into one expression. In a mark, use the tag of the piece with the problem (e.g. line="3b"), so the red underline covers only that piece.
+            - When I have written a lot, the page is cut top to bottom into several images given to you in order; the line numbers run on, so read them as one page.
             """
         }
-        return s
-    }
-
-    static func hintInstruction(level: Int, note: String? = nil) -> String {
-        guard AILanguage.isEnglish else { return hintInstructionZH(level: level, note: note) }
-        let detail: String
-        switch level {
-        case 1:
-            detail = "This time, give a \"direction\" hint: only say which direction to think in and which concept or method to use; don't get into specific steps or expressions."
-        case 2:
-            detail = "This time, give the \"key step\": say what the most important step of this question is (you may write the key relation), but don't carry the calculation further."
-        default:
-            detail = "This time, tell me \"what to write next\": based on what I've written so far, tell me concretely what to write next (you may give the expression for the next step), but don't give the final answer."
-        }
-        var s = """
-        I need a hint (this is hint number \(level)). \(detail)
-        Each hint should be one step more specific than the previous ones and guide me to figure it out myself. Keep it short, a few sentences at most.
-        """
-        if let note, !note.isEmpty {
-            s += "\n\n[My note] \(note)\nPlease aim the hint at the place where I said I'm stuck."
-        }
-        return s
-    }
-
-    static func stuckInstruction(hasImage: Bool, typed: String) -> String {
-        guard AILanguage.isEnglish else { return stuckInstructionZH(hasImage: hasImage, typed: typed) }
-        var s = "I'm stuck and can't keep going."
-        if hasImage {
-            s += " My handwriting so far is attached too (the line numbers are only for you to locate things)."
-        }
-        if !typed.isEmpty {
-            s += "\n[What I typed]\n\(clip(typed, 1500))"
-        }
-        if !hasImage && typed.isEmpty {
-            s += " I haven't written anything yet and don't know where to start."
-        }
-        s += """
-
-        Please:
-        1. Quickly go through the steps I've written, in order, and find where I'm stuck: usually it's the last step I wrote, but it may be that an earlier step went wrong and that's why I can't continue.
-        2. In your first sentence, say exactly where I'm stuck (e.g. "You're stuck on solving $f'(x)=0$"), quoting what I wrote; the line numbers are only for you to locate things, I can't see them, so don't say \"line 3\".
-        3. If an earlier step went wrong and caused it, say which step and why, so I can go back and fix it.
-        4. If everything before is fine, give me a nudge at the point where I stopped: which condition or method to use for this step, or which way to transform the expression. You may write the key relation, but don't carry the calculation further for me, and don't give the final answer.
-        5. Keep the tone calm, like a teacher sitting next to me, and be brief: 3–5 sentences.
-        """
-        return s
-    }
-
-    static func nextStepInstruction(hasImage: Bool, typed: String) -> String {
-        guard AILanguage.isEnglish else { return nextStepInstructionZH(hasImage: hasImage, typed: typed) }
-        var s = "I've been stuck here for a long time and can't write the next step."
-        if hasImage {
-            s += " My handwriting so far is attached too (the line numbers are only for you to locate things)."
-        }
-        if !typed.isEmpty {
-            s += "\n[What I typed]\n\(clip(typed, 1500))"
-        }
-        if !hasImage && typed.isEmpty {
-            s += " I haven't written anything yet and don't know where to start."
-        }
-        s += """
-
-        Please write the very next step for me, just one step:
-        1. First go through what I've written, in order. If an earlier step is wrong and that's why I can't continue: in your first sentence say which step it is (quote what I wrote) and what's wrong, then write the corrected version of that step, and stop there.
-        2. If everything so far is fine: in your first sentence say where you're continuing from (quote the last expression I wrote); if I haven't written anything yet, write the first step.
-        3. Put the expression for this step on its own line as $$...$$, written so I can copy it straight onto my page; one step means one line, or two or three closely linked lines written together.
-        4. Finish with one or two sentences on why this step is written this way: which condition, formula or method it uses.
-        5. Write only this step. Don't carry the calculation further, and don't write the final answer (unless this step is itself the last step).
-        6. The line numbers are only for you to locate things; I can't see them, so don't say "line 3". Keep it short, like a teacher adding one line to my page.
-        """
         return s
     }
 
@@ -339,8 +281,8 @@ extension Tutor {
             switch m.kind {
             case .verdictWrong, .verdictCorrect:
                 attempts += 1
-                let result = m.kind == .verdictCorrect ? "correct" : "wrong"
-                lines.append("- Attempt \(attempts): judged \(result). Feedback at the time: \(clip(m.text, 300))")
+                let result = m.kind == .verdictCorrect ? "judged correct" : m.isOnTrack ? "right so far but unfinished" : "judged wrong"
+                lines.append("- Attempt \(attempts): \(result). Feedback at the time: \(clip(m.text, 300))")
             case .hintRequest:
                 if let note = m.note, !note.isEmpty {
                     lines.append("- When asking for a hint, the student added: \(clip(note, 200))")

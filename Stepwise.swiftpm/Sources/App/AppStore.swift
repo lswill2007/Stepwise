@@ -1196,92 +1196,46 @@ final class AppStore: ObservableObject {
         pending[qID] = nil
     }
 
+    /// 检查：对了、哪一步错了、还是没做完，都由这一个按钮来。错了说错在哪和接下来怎么改，
+    /// 没做完（包括还没动笔）说下一步怎么写——以前的“求助”“下一步”都并到这里
     func check(_ setID: UUID, _ qID: UUID, answer: String, handwriting: Data?) {
         let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !answer.isEmpty || handwriting != nil else { return }
-        var prompt = Tutor.pick("【我的作答】\n", "[My answer]\n") + (answer.isEmpty ? Tutor.pick("（见手写图片）", "(see the handwriting image)") : answer)
-        // 手写图片左边印着行号，AI 可以指出错在哪一行
-        prompt += "\n\n" + Tutor.checkInstruction(lineNumbers: handwriting != nil)
+        let empty = answer.isEmpty && handwriting == nil
+        var prompt: String
+        if empty {
+            prompt = Tutor.checkInstruction(lineNumbers: false, empty: true)
+        } else {
+            prompt = Tutor.pick("【我的作答】\n", "[My answer]\n") + (answer.isEmpty ? Tutor.pick("（见手写图片）", "(see the handwriting image)") : answer)
+            // 手写图片左边印着行号，AI 可以指出错在哪一行
+            prompt += "\n\n" + Tutor.checkInstruction(lineNumbers: handwriting != nil)
+        }
         let imageIDs = handwriting.map { [ImageStore.save($0)] } ?? []
-        let message = ChatMessage(role: .user, kind: .submission, text: answer, prompt: prompt, imageIDs: imageIDs)
+        let message = ChatMessage(role: .user, kind: .submission, text: empty ? L("还没动笔") : answer, prompt: prompt, imageIDs: imageIDs)
 
         run(setID, qID, userMessage: message, replyKind: .verdictWrong, purpose: .check,
-            transcribe: handwriting) { [weak self] full in
+            transcribe: handwriting, waitingLabel: empty ? L("正在想怎么开始…") : nil) { [weak self] full in
             let verdict = Tutor.parseVerdict(full)
             // 没有按格式给出判定时按“未通过”处理，反馈原样显示
             let correct = verdict.correct ?? false
+            // 还没动笔时不会是“错了”
+            let onTrack = !correct && (verdict.unfinished || empty)
             let (feedback, marks) = Tutor.extractMarks(verdict.feedback)
             self?.mutate(setID, qID) { q in
                 var reply = ChatMessage(
                     role: .assistant, kind: correct ? .verdictCorrect : .verdictWrong,
                     text: feedback,
-                    prompt: "<verdict>\(correct ? "correct" : "wrong")</verdict>\n\(feedback)")
-                if !correct && !marks.isEmpty { reply.marks = marks }
+                    prompt: "<verdict>\(correct ? "correct" : onTrack ? "unfinished" : "wrong")</verdict>\n\(feedback)")
+                if onTrack { reply.onTrack = true }
+                if !correct && !onTrack && !marks.isEmpty { reply.marks = marks }
                 q.messages.append(reply)
                 if correct {
                     if q.status != .revealed { q.status = .passed }
-                } else if !q.status.isDone {
+                } else if !q.status.isDone && !onTrack {
                     q.status = .wrong
                 }
             }
-            // 做错了：看看同一个文件夹的笔记里有没有相关的知识点（在 mutate 外面，不能边改题库边读）
-            if correct { self?.noteGuides[qID] = nil } else { self?.findRelatedNote(setID, qID, wrong: true) }
-        }
-    }
-
-    /// note：学生补充的文字说明（卡在哪里），可以为空
-    func requestHint(_ setID: UUID, _ qID: UUID, note: String? = nil) {
-        guard let q = question(setID, qID) else { return }
-        // 不会做：先看看笔记里有没有相关的知识点
-        findRelatedNote(setID, qID, wrong: false)
-        let level = q.hintCount + 1
-        let note = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var message = ChatMessage(role: .user, kind: .hintRequest, text: String(localized: "需要进一步提示（第 \(level) 次）"),
-                                  prompt: Tutor.hintInstruction(level: level, note: note))
-        message.note = note?.isEmpty == false ? note : nil
-        run(setID, qID, userMessage: message, replyKind: .hint, purpose: .hint) { [weak self] full in
-            self?.mutate(setID, qID) { q in
-                q.hintCount = level
-                var hint = ChatMessage(role: .assistant, kind: .hint, text: full)
-                hint.hintLevel = level
-                q.messages.append(hint)
-            }
-        }
-    }
-
-    /// 点“卡了”：带上现在的手写和打的字，让 AI 找出卡在哪一步并针对那一步点拨。
-    /// 回复记成一条提示（hintLevel 为 0），不占用“提示”按钮的档次
-    func reportStuck(_ setID: UUID, _ qID: UUID, answer: String, handwriting: Data?) {
-        // 不会做：先看看笔记里有没有相关的知识点
-        findRelatedNote(setID, qID, wrong: false)
-        let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imageIDs = handwriting.map { [ImageStore.save($0)] } ?? []
-        let message = ChatMessage(role: .user, kind: .hintRequest, text: L("卡了"),
-                                  prompt: Tutor.stuckInstruction(hasImage: !imageIDs.isEmpty, typed: answer),
-                                  imageIDs: imageIDs)
-        run(setID, qID, userMessage: message, replyKind: .hint, purpose: .hint, waitingLabel: L("正在看你卡在哪…")) { [weak self] full in
-            self?.mutate(setID, qID) { q in
-                var hint = ChatMessage(role: .assistant, kind: .hint, text: full)
-                hint.hintLevel = ChatMessage.stuckHintLevel
-                q.messages.append(hint)
-            }
-        }
-    }
-
-    /// 点“下一步”：卡了太久写不下去，带上现在的手写和打的字，让 AI 直接接着写出一步。
-    /// 回复记成一条提示（hintLevel 为 -1），不占用提示的档次
-    func requestNextStep(_ setID: UUID, _ qID: UUID, answer: String, handwriting: Data?) {
-        let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imageIDs = handwriting.map { [ImageStore.save($0)] } ?? []
-        let message = ChatMessage(role: .user, kind: .hintRequest, text: L("写出下一步"),
-                                  prompt: Tutor.nextStepInstruction(hasImage: !imageIDs.isEmpty, typed: answer),
-                                  imageIDs: imageIDs)
-        run(setID, qID, userMessage: message, replyKind: .hint, purpose: .hint, waitingLabel: L("正在写下一步…")) { [weak self] full in
-            self?.mutate(setID, qID) { q in
-                var step = ChatMessage(role: .assistant, kind: .hint, text: full)
-                step.hintLevel = ChatMessage.nextStepHintLevel
-                q.messages.append(step)
-            }
+            // 做错了、不知道怎么往下写：看看同一个文件夹的笔记里有没有相关的知识点（在 mutate 外面，不能边改题库边读）
+            if correct { self?.noteGuides[qID] = nil } else { self?.findRelatedNote(setID, qID, wrong: !onTrack) }
         }
     }
 
@@ -1427,15 +1381,10 @@ final class AppStore: ObservableObject {
             return history
         }
         let history = makeHistory(q, userMessage)
-        // 手写先交给识图模型（Haiku）逐行转写，检查、提示模型只看文字：
-        // 检查和“卡了”转写这次的手写；“求助”转写最近一次作答里还没转写过的手写
-        let target: ChatMessage? = {
-            guard purpose == .check || purpose == .hint else { return nil }
-            if !userMessage.imageIDs.isEmpty { return userMessage }
-            guard purpose == .hint, let last = q.messages.last(where: { $0.kind == .submission && $0.id != userMessage.id }),
-                  !last.imageIDs.isEmpty, last.transcript == nil else { return nil }
-            return last
-        }()
+        // 检查模型自己看手写图片：以前先让识图模型（Haiku）转写成文字，写得多时认错的字多，对的也被判错。
+        // 只有检查模型看不了图时才转写
+        let target: ChatMessage? = purpose == .check && !userMessage.imageIDs.isEmpty
+            && !ModelInfo.likelyVision(client.config.model) ? userMessage : nil
         let targetImage = target.flatMap { $0.imageIDs.first }.flatMap(ImageStore.load) ?? handwriting
         let reader = target == nil || targetImage == nil ? nil : handwritingReader()
         let options = RequestOptions(fast: purpose.isGrading && quickGrading)
@@ -1519,7 +1468,6 @@ final class AppStore: ObservableObject {
     /// 发送给模型的上下文。不发完整对话（越来越长，回复越来越慢）：
     /// 之前的批改和提示压缩成一段摘要，再附上这次请求真正需要的内容。
     /// - 检查答案：摘要 + 这次的作答，以这次作答为准重新批改
-    /// - 提示：摘要 + 最近一次作答（含手写图片）
     /// - 完整答案：摘要
     /// - 继续对话：摘要 + 完整答案 + 最近几轮对话
     static func context(for q: Question, current: ChatMessage, purpose: RequestPurpose) -> [LLMMessage] {
@@ -1536,32 +1484,14 @@ final class AppStore: ObservableObject {
         switch purpose {
         case .check:
             let blocks = [summary, summary == nil ? nil : Tutor.regradeNote, current.prompt ?? current.text]
-            // 已经转写成文字的手写不再发图片
-            let answerImages = current.transcript != nil ? [] : images(current)
+            // 已经转写成文字的手写不再发图片。写得多、图很高时从上到下切成几张发（只在行与行之间的空白处切）：
+            // 整张发过去会被服务商缩小，每行的字太小容易认错
+            let answerImages = current.transcript != nil ? [] : current.imageIDs.compactMap(ImageStore.load)
+                .flatMap(ImageUtil.stripsForChecking).map(LLMContent.image)
             result.append(LLMMessage(role: .user, parts: answerImages + [.text(blocks.compactMap { $0 }.joined(separator: "\n\n"))]))
         case .hint, .solution, .presolve, .split, .note:
-            var blocks = [summary]
-            var parts: [LLMContent] = []
-            if purpose == .hint, !current.imageIDs.isEmpty {
-                // 点“卡了”：带的是现在的手写（转写过就只带文字），作答说明已经写在这次的请求里
-                if let transcript = current.transcript {
-                    blocks.append(Tutor.handwritingTranscript(transcript))
-                } else {
-                    parts = images(current)
-                }
-            } else if purpose == .hint, let last = earlier.last(where: { $0.kind == .submission }) {
-                var answer = Tutor.pick("【我最近一次的作答】\n", "[My latest answer]\n")
-                if let transcript = last.transcript {
-                    if !last.text.isEmpty { answer += Tutor.clip(last.text, 1500) + "\n" }
-                    answer += Tutor.handwritingTranscript(transcript, title: Tutor.pick("手写部分", "Handwritten part"))
-                } else {
-                    parts = images(last)
-                    answer += last.text.isEmpty ? Tutor.pick("（见手写图片）", "(see the handwriting image)") : Tutor.clip(last.text, 1500)
-                }
-                blocks.append(answer)
-            }
-            blocks.append(current.prompt ?? current.text)
-            result.append(LLMMessage(role: .user, parts: parts + [.text(blocks.compactMap { $0 }.joined(separator: "\n\n"))]))
+            let blocks = [summary, current.prompt ?? current.text]
+            result.append(LLMMessage(role: .user, parts: [.text(blocks.compactMap { $0 }.joined(separator: "\n\n"))]))
         case .chat, .newQuestion:
             var background = [summary]
             if let solution = earlier.last(where: { $0.kind == .solution }) {

@@ -285,25 +285,44 @@ enum Tutor {
         return changed >= 3
     }
 
+    /// 写给学生的“下一步”小标题（检查的反馈里另起一行用它开头），跟着回答语言
+    static var nextStepLabel: String {
+        if AILanguage.isKorean { return "**다음 단계:**" }
+        return pick("**下一步：**", "**Next step:**")
+    }
+
     /// lineNumbers：手写图片左边印了行号，可以要求模型指出错在哪一行
-    static func checkInstructionZH(lineNumbers: Bool) -> String {
+    /// empty：纸上还什么都没写（点检查是想知道怎么开始）
+    static func checkInstructionZH(lineNumbers: Bool, empty: Bool = false) -> String {
+        if empty {
+            return """
+            我还没动笔，不知道从哪里开始。
+            第一行只输出 <verdict>unfinished</verdict>（只给程序用，我看不到）。从第二行开始：用一句话说这道题从哪里入手（用哪个条件或方法），然后另起一行，以“\(nextStepLabel)”开头，把第一步的算式单独成行写成 $$...$$，写成我能直接照着往下写的样子。只写第一步，不要往下算，也不要给出最终答案。整个回复不超过 3 句话。
+            """
+        }
         var s = """
-        请帮我检查作答（如果附有图片，那是我的手写作答）。像老师坐在旁边陪我看一样，从第一步开始按我写的顺序一步一步往下看。
-        第一行只输出 <verdict>correct</verdict> 或 <verdict>wrong</verdict>（只给程序用，我看不到），从第二行开始写给我的反馈：
-        - 按顺序看每一步：做对的步骤简短确认（例如“前两行的求导没问题”），看到第一处出问题的地方停下来细说。
-        - 出问题的那一步：说清是哪一步（引用我写的式子）、问题出在哪个概念或计算、为什么这样不行，再提示我该从哪里检查。不要直接给出这一步的正确结果，也不要给完整解法。
-        - 后面的步骤如果只是被前面那一步连带算错，不用逐个挑，说一句“这一步改好后，后面跟着重新算一下”即可；后面如果还有另外的问题，也一并指出。
-        - 语气平和、就事论事，像在一起讲题。不要用“不对”“错了”“答案错误”这样的结论开头，也不要说教；可以先说做得好的地方。
-        - 结果和必要的过程都正确时判 correct：简短肯定，点出这道题的关键。
-        - 题目要求写过程而我只写了结果时判 wrong，说明还需要补上哪些过程。
-        - 简洁：做对的步骤一句带过，篇幅留给出问题的那一步，整体控制在 3–6 句。
+        请检查我的作答（如果附有图片，那是我的手写作答，直接看图）。从第一步开始，按我写的顺序一步一步核对。
+        第一行只输出判定（只给程序用，我看不到），三选一：
+        - <verdict>correct</verdict>：结果和必要的过程都对。
+        - <verdict>wrong</verdict>：有一步写错了（概念、公式或计算），或者最后的结果不对。
+        - <verdict>unfinished</verdict>：已经写的都对，只是还没做完；题目要求写过程而我只写了结果，也算这一种。
+        从第二行开始是写给我的反馈，要短、要直接：
+        - 判 wrong：第一句直接指出最先出错的那一步、错在哪（引用我写的式子，例如“$(x+2)^2=x^2+4$ 这一步漏了中间项 $4x$”）。不要先表扬，不要复述做对的步骤，不要铺垫，不要讲大道理。然后另起一行，以“\(nextStepLabel)”开头，明确告诉我接下来该怎么做：写出这一步改正后的式子；改正以后不是一眼就能看出怎么接着算的（要换方法、要用到别的条件、要分类讨论、式子比较长），把紧接着的那一步算式也写出来。算式单独成行写成 $$...$$，写成我能直接照着往下写的样子。
+        - 后面的步骤只是被这一步连带算错的，不用提；后面另有互不相干的错误，各用一句话点明。
+        - 判 unfinished：一句话确认已经写的没问题（引用我写到的最后一个式子），然后同样另起一行，以“\(nextStepLabel)”开头，说清接下来该做什么，并把下一步的算式写出来。
+        - “下一步”只写到紧接着的那一步（最多是紧密相连的两三行），不要一路算到最终答案，除非这一步本身就是最后一步。
+        - 判 correct：只写一句话，点一下这道题的关键就够了；不要把我的结果再抄一遍。
+        - 整个反馈控制在 2–4 句话，加上必要的算式。不要重复题目，不要说教。
+        - 认字要谨慎，不要因为字迹判错：手写潦草时，结合上下文按最说得通的读法来读（和前后式子对得上的那一种）。同一个字既能读成对的也能读成错的，就按对的读；确实看不清、又影响判断时，不要判 wrong，判 unfinished，请我把那一处写清楚。
+        - 我的方法和参考答案不一样，但推理成立、结果等价时，算对。
         """
         if lineNumbers {
             s += """
 
-            - 手写图片左边的灰色数字是行号，只给程序定位用，我在页面上看不到。判 wrong 时，在反馈的最后为每一处需要改的地方单独写一行 <mark line="行号">一句话说清这里哪里需要再看、为什么</mark>，行号是出错的那一行左边的数字，按从上到下的顺序写，最多 3 处；说明里的公式用 $...$ 包住，但不要直接给出正确答案；判 correct 时不要写 mark。
-            - 这些地方会在我的手写上用红色波浪线标出，按 mark 的先后依次标上 ①②③。反馈里提到它们时直接用 ①②③ 指代（例如“① 这里的符号再看看”），也可以引用我写的式子；不要说“第几行”，也不要提行号，mark 的说明里也一样。
+            - 手写图片左边的灰色数字是行号，只给程序定位用，我在页面上看不到。判 wrong 时，在反馈的最后为每一处写错的地方单独写一行 <mark line="行号">一句话说清这里错在哪</mark>，行号是出错的那一行左边的数字，按从上到下的顺序写，最多 3 处；说明里的公式用 $...$ 包住；怎么改写在“下一步”里，mark 里不用重复。判 correct、unfinished 时不要写 mark。
+            - 这些地方会在我的手写上用红色波浪线标出，按 mark 的先后依次标上 ①②③。反馈里提到它们时直接用 ①②③ 指代（例如“① 这里漏了负号”），也可以引用我写的式子；不要说“第几行”，也不要提行号，mark 的说明里也一样。
             - 我有时把纸分成左右几栏来写：每一栏各自从上往下写，写完一栏再写旁边一栏。这时同一行横线上隔得很远的几块其实是不同栏里互不相干的步骤，这样的行上每一块前面各有一个灰色记号（如 3a、3b，a 是最左边一栏，b 是第二栏；右边一栏里单独占一行的内容前面也有，如 5b）。看到这样的记号就按栏来读：先把一栏从上读到下，再读下一栏，不要横着把两栏连成一个式子。mark 里的行号写出错那一块的记号（如 line="3b"），红色波浪线就只标那一块。
+            - 手写写得多时，图片会从上到下切成几张依次给你，行号是连着的，当成一整页来读。
             """
         }
         return s
@@ -374,77 +393,6 @@ enum Tutor {
     /// 按钮和小标签上用的短名字
     static func hintLevelShortName(_ level: Int) -> String {
         [L("思路"), L("关键一步"), L("下一步")][min(max(level, 1), hintLevels.count) - 1]
-    }
-
-    /// level：第几次提示，决定这次提示的档次；note：学生补充的文字说明
-    static func hintInstructionZH(level: Int, note: String? = nil) -> String {
-        let detail: String
-        switch level {
-        case 1:
-            detail = "这次是「思路方向」：只点出该往哪个方向想、用到哪个知识点或方法，不要涉及具体步骤和式子。"
-        case 2:
-            detail = "这次是「关键一步」：指出这道题最关键的一步是什么（可以写出关键的关系式），但不要往下算。"
-        default:
-            detail = "这次是「下一步写什么」：结合我已经写的作答，具体告诉我下一步该写什么（可以给出下一步的式子），但不要给出最终答案。"
-        }
-        var s = """
-        我需要提示（这是第 \(level) 次提示）。\(detail)
-        每次提示都在之前提示的基础上更具体一步，引导我自己想出来，简洁一些，控制在几句话以内。
-        """
-        if let note, !note.isEmpty {
-            s += "\n\n【我的补充说明】\(note)\n请针对我说的卡住的地方给提示。"
-        }
-        return s
-    }
-
-    /// 点“卡了”：把现在写到哪里一起发过去，让 AI 自己找出卡在哪一步
-    /// hasImage：附了手写图片（左边印着行号）；typed：打字写的部分
-    static func stuckInstructionZH(hasImage: Bool, typed: String) -> String {
-        var s = "我卡住了，写不下去。"
-        if hasImage {
-            s += "我到目前为止的手写也附上了（行号只给你定位用）。"
-        }
-        if !typed.isEmpty {
-            s += "\n【我打的字】\n\(clip(typed, 1500))"
-        }
-        if !hasImage && typed.isEmpty {
-            s += "我还没写什么，不知道从哪里开始。"
-        }
-        s += """
-
-        请你：
-        1. 按顺序快速看一遍我已经写的步骤，找出我卡在哪里：通常是我写到的最后一步，也可能是前面某一步出了问题，后面才推不下去。
-        2. 第一句话直接说出我卡在哪里（例如“你卡在把 $f'(x)=0$ 解出来这一步”，引用我写的式子；行号只给你定位用，我看不到，不要说“第几行”）。
-        3. 如果是前面某一步出了问题导致卡住，说清是哪一步、为什么，让我回去改。
-        4. 如果前面都没问题，就针对我停下来的地方点拨：这一步该用哪个条件或方法、往哪个方向变形。可以写出关键的关系式，但不要替我往下算，也不要给出最终答案。
-        5. 语气平和，像老师坐在旁边陪我看；简洁，控制在 3–5 句。
-        """
-        return s
-    }
-
-    /// 点“下一步”：卡了太久写不下去，让 AI 接着已经写的直接写出一步（只写一步）
-    static func nextStepInstructionZH(hasImage: Bool, typed: String) -> String {
-        var s = "我卡在这里很久了，写不出下一步。"
-        if hasImage {
-            s += "我到目前为止的手写也附上了（行号只给你定位用）。"
-        }
-        if !typed.isEmpty {
-            s += "\n【我打的字】\n\(clip(typed, 1500))"
-        }
-        if !hasImage && typed.isEmpty {
-            s += "我还没写什么，不知道从哪里开始。"
-        }
-        s += """
-
-        请直接替我写出紧接着的下一步，只写一步：
-        1. 先按顺序看一遍我已经写的。如果前面有一步写错了，才导致写不下去：第一句话指出是哪一步（引用我写的式子）、错在哪，然后写出改正后的那一步，不要再往下写。
-        2. 前面都没问题：第一句话说接在哪里往下写（引用我写的最后一个式子）；我还没写什么，就写出第一步。
-        3. 把这一步的式子单独成行写成 $$...$$，写成我能直接抄到纸上的样子；一步就是一行，或者紧密相连、一起写出来的两三行。
-        4. 最后用一两句话说明这一步为什么这样写：用了哪个条件、公式或方法。
-        5. 只写这一步，不要往下算，也不要写出最终答案（除非这一步本身就是最后一步）。
-        6. 行号只给你定位用，我看不到，不要说“第几行”。整体简洁，像老师在我纸上补写一行。
-        """
-        return s
     }
 
     // MARK: - 追问一条回复
@@ -600,8 +548,8 @@ enum Tutor {
             switch m.kind {
             case .verdictWrong, .verdictCorrect:
                 attempts += 1
-                let result = m.kind == .verdictCorrect ? "正确" : "错误"
-                lines.append("- 第 \(attempts) 次作答：判为\(result)。当时的反馈：\(clip(m.text, 300))")
+                let result = m.kind == .verdictCorrect ? "判为正确" : m.isOnTrack ? "写的都对，还没做完" : "判为错误"
+                lines.append("- 第 \(attempts) 次作答：\(result)。当时的反馈：\(clip(m.text, 300))")
             case .hintRequest:
                 if let note = m.note, !note.isEmpty {
                     lines.append("- 学生请求提示时补充说：\(clip(note, 200))")
@@ -656,6 +604,8 @@ enum Tutor {
     struct Verdict {
         var correct: Bool?
         var feedback: String
+        /// 已经写的都对，只是还没做完（correct 为 false）
+        var unfinished = false
     }
 
     /// 解析批改结果；流式输出过程中也可以调用，correct 为 nil 表示还没判出来
@@ -664,9 +614,10 @@ enum Tutor {
             let value = text[range].replacingOccurrences(of: "<verdict>", with: "").replacingOccurrences(of: "</verdict>", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let correct = value.hasPrefix("correct") || value.hasPrefix("正确") || value == "true"
+            let unfinished = ["unfinished", "incomplete", "partial", "unsure", "未完成", "没做完"].contains { value.hasPrefix($0) }
             var feedback = text
             feedback.removeSubrange(range)
-            return Verdict(correct: correct, feedback: feedback.trimmingCharacters(in: .whitespacesAndNewlines))
+            return Verdict(correct: correct, feedback: feedback.trimmingCharacters(in: .whitespacesAndNewlines), unfinished: unfinished)
         }
         // 兼容：模型输出了 JSON
         if let obj = extractJSON(text) as? [String: Any], obj["correct"] != nil {

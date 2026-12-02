@@ -603,7 +603,7 @@ struct QuestionBlock: View {
     @Environment(\.scenePhase) private var scenePhase
     /// 上次写字、打字或收到回复的时间。不放进 @State 的值里：写字时每一笔都会改它，放进去整道题会跟着重算
     @State private var activity = ActivityClock()
-    /// 停笔太久：在按钮下面提醒可以让 AI 写出下一步
+    /// 停笔太久：在按钮下面提醒可以点“检查”看下一步
     @State private var showNudge = false
     /// 手写作答时点了“键盘”：打字框先显示出来（设置里没打开“键盘作答”也能打字）
     @State private var showTyping = false
@@ -1053,67 +1053,41 @@ struct QuestionBlock: View {
         // 侧栏、笔记栏都打开时这一栏会很窄：先收紧间距，还放不下就把“看答案”收进“⋯”。
         // 每个按钮的字都不换行
         ViewThatFits(in: .horizontal) {
-            actionButtons(q, spacing: 20, collapse: .none)
-            actionButtons(q, spacing: 12, collapse: .none)
-            actionButtons(q, spacing: 12, collapse: .solution)
-            actionButtons(q, spacing: 12, collapse: .both)
+            actionButtons(q, spacing: 20, collapse: false)
+            actionButtons(q, spacing: 12, collapse: false)
+            actionButtons(q, spacing: 12, collapse: true)
         }
         .buttonStyle(InkTextButtonStyle())
     }
 
-    /// 放不下时收进“⋯”的按钮
-    private enum Collapse { case none, solution, both }
-
-    private func actionButtons(_ q: Question, spacing: CGFloat, collapse: Collapse) -> some View {
+    /// collapse：放不下时把“看答案”收进“⋯”
+    private func actionButtons(_ q: Question, spacing: CGFloat, collapse: Bool) -> some View {
         let busy = store.isBusy(qID)
-        let empty = model.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(spacing: spacing) {
-            // 做对之前：检查、求助、看答案。只有“检查”是实心按钮，其余是文字
+            // 做对之前：检查、看答案。“检查”一个按钮管三件事：错了指出错在哪、怎么改；
+            // 没做完（包括还没动笔）告诉下一步怎么写；做对了打勾。以前另有“求助”“下一步”，回答大同小异，并到这里
             if q.status != .passed {
-                Button {
-                    saveDraft()
-                    model.saveNow()
-                    store.check(setID, qID, answer: draft, handwriting: model.exportJPEG())
-                } label: {
+                Button { check() } label: {
                     Text("检查").lineLimit(1).fixedSize().padding(.horizontal, 10)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(busy || empty)
-
-                // 求助：以前分成“提示”和“卡了”两个按钮，学生要先想该点哪个。现在合成一个，按纸上写了没有来决定
-                Button { requestHelp(empty: empty) } label: {
-                    Text("求助").lineLimit(1).fixedSize()
-                }
                 .disabled(busy)
-                .accessibilityHint(L("还没写时给下一档提示；写了一些时找出卡在哪一步"))
+                .accessibilityHint(L("写错了指出错在哪、怎么改；没写完告诉你下一步"))
 
-                // 下一步：卡太久写不下去，让 AI 接着写出一步
-                if collapse != .both {
-                    Button { requestNextStep() } label: {
-                        Text("下一步").lineLimit(1).fixedSize()
-                    }
-                    .disabled(busy)
-                    .accessibilityHint(L("AI 接着你写的，直接写出下一步"))
-                }
-
-                let solutionInMenu = collapse != .none && q.status != .revealed
-                if collapse == .both || solutionInMenu {
-                    Menu {
-                        if collapse == .both {
-                            Button(L("下一步"), systemImage: "arrow.turn.down.right") { requestNextStep() }
-                        }
-                        if solutionInMenu {
+                if q.status != .revealed {
+                    if collapse {
+                        Menu {
                             Button(L("看答案"), systemImage: "eye") { store.requestSolution(setID, qID) }
+                        } label: {
+                            Image(systemName: "ellipsis.circle").imageScale(.large)
                         }
-                    } label: {
-                        Image(systemName: "ellipsis.circle").imageScale(.large)
+                        .disabled(busy)
+                    } else {
+                        Button { store.requestSolution(setID, qID) } label: {
+                            Text("看答案").lineLimit(1).fixedSize()
+                        }
+                        .disabled(busy)
                     }
-                    .disabled(busy)
-                } else if q.status != .revealed {
-                    Button { store.requestSolution(setID, qID) } label: {
-                        Text("看答案").lineLimit(1).fixedSize()
-                    }
-                    .disabled(busy)
                 }
             } else if let nextID {
                 // 做对了：“检查”的位置换成“下一题”，刚点完检查的地方就能接着往下做
@@ -1130,38 +1104,12 @@ struct QuestionBlock: View {
         }
     }
 
-    /// 上次“求助”时纸上写到哪（几笔、打了什么字）
-    @State private var lastHelpSnapshot: String?
-
-    /// 求助：
-    /// - 纸上还没写：给下一档提示（思路 → 关键一步 → 下一步写什么）
-    /// - 写了一些：把现在写的发过去，找出卡在哪一步
-    /// - 上次求助以后没有再写：不重复找卡在哪，改给下一档提示
-    private func requestHelp(empty: Bool) {
-        if empty {
-            store.requestHint(setID, qID)
-            return
-        }
-        let snapshot = "\(model.strokeCount)|\(draft)"
-        if snapshot == lastHelpSnapshot {
-            store.requestHint(setID, qID)
-        } else {
-            lastHelpSnapshot = snapshot
-            reportStuck()
-        }
-    }
-
-    private func reportStuck() {
-        saveDraft()
-        model.saveNow()
-        store.reportStuck(setID, qID, answer: draft, handwriting: model.exportJPEG())
-    }
-
-    private func requestNextStep() {
+    /// 检查现在写的；纸上还没写时问的是怎么开始
+    private func check() {
         withAnimation(.easeOut(duration: 0.2)) { showNudge = false }
         saveDraft()
         model.saveNow()
-        store.requestNextStep(setID, qID, answer: draft, handwriting: model.exportJPEG())
+        store.check(setID, qID, answer: draft, handwriting: model.exportJPEG())
     }
 
     // MARK: 停笔太久
@@ -1184,13 +1132,13 @@ struct QuestionBlock: View {
         HStack(spacing: 10) {
             Image(systemName: "pencil.and.outline").foregroundStyle(Ink.pen)
             Text(model.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                 ? L("好一会儿没动笔了。不知道怎么开始的话，可以让 AI 写出第一步。")
-                 : L("停在这里好一会儿了。写不下去的话，可以让 AI 接着写出一步。"))
+                 ? L("好一会儿没动笔了。不知道怎么开始的话，点“检查”看第一步怎么写。")
+                 : L("停在这里好一会儿了。写不下去的话，点“检查”看下一步怎么写。"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button(L("写出下一步")) { requestNextStep() }
+            Button(L("检查")) { check() }
                 .buttonStyle(InkTextButtonStyle())
                 .lineLimit(1)
                 .fixedSize()
@@ -1481,7 +1429,7 @@ struct MarginNotes: View {
     /// 批改用红笔，答案和圈选提问用蓝笔，提示是便签
     private static func tint(_ m: ChatMessage) -> Color {
         switch m.kind {
-        case .verdictCorrect, .verdictWrong: return Ink.red
+        case .verdictCorrect, .verdictWrong: return m.isOnTrack ? Ink.blue : Ink.red
         case .hint: return .orange
         default: return Ink.blue
         }
@@ -1516,7 +1464,7 @@ struct MarginNotes: View {
         let before = items[..<index]
         switch m.kind {
         case .verdictCorrect: return L("✓ 检查")
-        case .verdictWrong: return L("检查")
+        case .verdictWrong: return m.isOnTrack ? L("下一步") : L("检查")
         case .hint:
             if m.isStuckHelp { return L("卡了") }
             if m.isNextStep { return L("下一步") }
@@ -1575,7 +1523,12 @@ struct MarginNotes: View {
         case .verdictWrong:
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    PenMark(correct: false)
+                    if message.isOnTrack {
+                        // 已经写的都对，只是还没做完：不画红色波浪线，说的是接下来怎么写
+                        Text(PenMark.onTrackTitle).font(.headline).foregroundStyle(Ink.blue)
+                    } else {
+                        PenMark(correct: false)
+                    }
                     Spacer()
                     timing(message)
                 }
@@ -1612,7 +1565,7 @@ struct MarginNotes: View {
                 }
                 RichText(message.text, scale: 0.92)
             }
-            .marginRule(Ink.red)
+            .marginRule(message.isOnTrack ? Ink.blue : Ink.red)
         case .hint:
             // 便签：方角、淡淡的影子，像贴在页边
             VStack(alignment: .leading, spacing: 6) {
@@ -1706,6 +1659,8 @@ struct PenMark: View {
     let correct: Bool
     /// 没做对时的标题：说要改哪里，不说“不对”，免得打击信心
     static var needsWorkTitle: String { L("找到要改的地方") }
+    /// 已经写的都对、还没做完时的标题
+    static var onTrackTitle: String { L("接着往下写") }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1758,7 +1713,10 @@ struct PendingNote: View {
         let shown = Tutor.hideUnfinishedTags(verdict?.feedback ?? text)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if let correct = verdict?.correct {
+                if let verdict, verdict.unfinished {
+                    Text(PenMark.onTrackTitle).font(.headline).foregroundStyle(Ink.blue)
+                    GeneratingBadge(label: L("还在写…"), startedAt: pending.startedAt, compact: true)
+                } else if let correct = verdict?.correct {
                     // 判定已经出来：先标上对错，后面还在写说明
                     PenMark(correct: correct)
                     GeneratingBadge(label: L("还在写…"), startedAt: pending.startedAt, compact: true)
@@ -1781,7 +1739,7 @@ extension PendingReply {
     /// 正在生成时显示的文字
     var statusLabel: String {
         switch kind {
-        case .verdictWrong, .verdictCorrect: return label ?? L("正在一步一步检查…")
+        case .verdictWrong, .verdictCorrect: return label ?? L("正在检查…")
         case .hint: return label ?? L("正在写提示…")
         case .solution: return L("正在写答案…")
         default: return label ?? L("正在写…")
