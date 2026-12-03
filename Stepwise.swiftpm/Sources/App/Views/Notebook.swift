@@ -523,49 +523,6 @@ private extension View {
     }
 }
 
-/// 题目贴在页面顶上。
-///
-/// 手写区写长了以后，题目滚出屏幕，要来回滚着看题。题目这一段（题号、题干、题目、图）滚到页面顶上就停在那里，
-/// 下面的手写区、批改接着往上滚，从它后面过去；这道题快滚完时题目再跟着一起滚走，换下一道题的题目贴上来。
-/// 只挪画出来的位置（visualEffect），排版不变：滚动时不刷新页面，记“看到哪里”的位置也不受影响。
-/// 只要下面还剩得出写字的地方（writeRoom）就整道贴着，一行也不切；再长才把最上面的一截滚出去、
-/// 留下面尽量多的一截贴着（切掉的那一截在导航栏后面，看着像被标题挡住，所以能不切就不切）。往上滚还是能看到整道题
-enum QuestionPin {
-    static let padTop: CGFloat = 10
-    static let padBottom: CGFloat = 12
-    /// 垫的纸左右多出来一点：盖住手写区的边框
-    static let sideBleed: CGFloat = 16
-    /// 贴着的题目下面至少给手写区留这么高：这个高度和屏幕高度的 writeShare，取大的
-    static let writeRoom: CGFloat = 240
-    static let writeShare: CGFloat = 1.0 / 3
-    /// 贴着的题目下面至少还露出这道题这么高，再少就跟着滚走
-    static let keepBelow: CGFloat = 90
-    /// 盖在切掉的那一截上面的纸有多高（导航栏连同状态栏不到这么高）
-    static let coverHeight: CGFloat = 240
-
-    struct Placement {
-        /// 题目这一段要往下挪多少才贴在顶上；没滚到顶、不用贴时为 0
-        var offset: CGFloat = 0
-        /// 贴着的时候上面切掉多高（太长的题目）；整道贴着为 0
-        var cut: CGFloat = 0
-        var pinned: Bool { offset > 0 }
-    }
-
-    /// - Parameter blockHeight: 这道题整块多高
-    static func place(_ proxy: GeometryProxy, blockHeight: CGFloat, space: String) -> Placement {
-        // 页面看得见的那一块（导航栏下面）在题目这一段自己的坐标里的位置
-        guard let view = proxy.bounds(of: .scrollView), view.height > 0, blockHeight > 0 else { return Placement() }
-        let height = proxy.size.height
-        // 贴着的题目最多这么高；更高的：最上面超出的一截照常滚出去，剩下的贴着
-        let limit = max(140, view.height - max(writeRoom, view.height * writeShare))
-        let cut = max(0, height - limit)
-        let travel = view.minY - cut
-        guard travel > 0 else { return Placement() }
-        let room = blockHeight - proxy.frame(in: .named(space)).maxY - keepBelow
-        return Placement(offset: max(0, min(travel, room)), cut: cut)
-    }
-}
-
 struct QuestionBlock: View {
     @EnvironmentObject var store: AppStore
     let setID: UUID
@@ -613,90 +570,22 @@ struct QuestionBlock: View {
     /// 完整答案放在页边：页面够宽、且没有选择放大到题目下方
     private var solutionInMargin: Bool { wide && !solutionBelow }
 
-    /// 这道题整块多高：题目贴在顶上时最多跟到这道题快滚完
-    @State private var blockHeight: CGFloat = 0
-
-    /// 题目贴在顶上时垫在后面的纸：挡住从下面滚过去的手写区；没贴着时看不见。
-    /// 往上多铺一截，导航栏后面也不透出滚过去的字（那一截不挡触摸）
-    private var pinBackdrop: some View {
-        Color.clear
-            .overlay {
-                ZStack(alignment: .bottom) {
-                    Ink.paper
-                    if inCard { Color.secondary.opacity(0.04) }
-                    Rectangle().fill(Color.secondary.opacity(0.22)).frame(height: 1)
-                }
-                .overlay(alignment: .top) {
-                    ZStack {
-                        Ink.paper
-                        if inCard { Color.secondary.opacity(0.04) }
-                    }
-                    .frame(height: 240)
-                    .offset(y: -240)
-                    .allowsHitTesting(false)
-                }
-                .padding(.horizontal, -QuestionPin.sideBleed)
-            }
-            .visualEffect { [blockHeight] content, proxy in
-                let pin = QuestionPin.place(proxy, blockHeight: blockHeight, space: Self.space)
-                return content.offset(y: pin.offset).opacity(pin.pinned ? 1 : 0)
-            }
-    }
-
-    /// 太长的题目贴着时，上面切掉的那一截正好在导航栏后面：导航栏是半透明的，切掉的题目会从标题后面透出来，
-    /// 看着像题目被标题挡住了。在切口上面盖一张纸，导航栏后面就是干净的纸色，和不长的题目贴着时一样
-    private var pinCover: some View {
-        Color.clear
-            .overlay(alignment: .top) {
-                ZStack {
-                    Ink.paper
-                    if inCard { Color.secondary.opacity(0.04) }
-                }
-                .frame(height: QuestionPin.coverHeight)
-                .padding(.horizontal, -QuestionPin.sideBleed)
-                .offset(y: -QuestionPin.coverHeight)
-            }
-            .allowsHitTesting(false)
-            .visualEffect { [blockHeight] content, proxy in
-                let pin = QuestionPin.place(proxy, blockHeight: blockHeight, space: Self.space)
-                // 跟着题目一起挪，盖在切口（离题目顶端 cut）上面
-                return content.offset(y: pin.offset + pin.cut).opacity(pin.pinned && pin.cut > 0 ? 1 : 0)
-            }
-    }
-
     var body: some View {
         if let q = store.question(setID, qID) {
             VStack(alignment: .leading, spacing: 14) {
-                // 题号、题干、题目、图：往下滚着写的时候贴在页面顶上，不用来回滚着看题（见 QuestionPin）
-                VStack(alignment: .leading, spacing: 14) {
-                    header(q)
-                    // 几道题共用的题干：排在这一问上面；上一题就是同一段题干时先收起，点一下展开
-                    if let stem = q.stem, !stem.isEmpty {
-                        SharedStemView(stem: stem, repeated: stemRepeats(q))
-                    }
-                    RichText(q.content, scale: 1.08)
-                    ForEach(q.imageIDs, id: \.self) { id in
-                        StoredImage(id: id, maxHeight: 420)
-                    }
-                    // 在“有疑问”里补充的、题目原文没有的条件：一直列在题目下面，批改都按它来
-                    if let given = q.supplements, !given.isEmpty {
-                        SupplementList(items: given) { store.removeSupplement(setID, qID, $0) }
-                    }
+                header(q)
+                // 几道题共用的题干：排在这一问上面；上一题就是同一段题干时先收起，点一下展开
+                if let stem = q.stem, !stem.isEmpty {
+                    SharedStemView(stem: stem, repeated: stemRepeats(q))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, QuestionPin.padTop)
-                .padding(.bottom, QuestionPin.padBottom)
-                .visualEffect { [blockHeight] content, proxy in
-                    content.offset(y: QuestionPin.place(proxy, blockHeight: blockHeight, space: Self.space).offset)
+                RichText(q.content, scale: 1.08)
+                ForEach(q.imageIDs, id: \.self) { id in
+                    StoredImage(id: id, maxHeight: 420)
                 }
-                // 垫的纸放在挪位置的外面、自己跟着挪：放在里面的话它量到的是挪过以后的位置，以为没贴着
-                .background { pinBackdrop }
-                .overlay { pinCover }
-                // 贴在顶上时四周留的边不占排版的位置
-                .padding(.top, -QuestionPin.padTop)
-                .padding(.bottom, -QuestionPin.padBottom)
-                // 盖在手写区、页边上面
-                .zIndex(1)
+                // 在“有疑问”里补充的、题目原文没有的条件：一直列在题目下面，批改都按它来
+                if let given = q.supplements, !given.isEmpty {
+                    SupplementList(items: given) { store.removeSupplement(setID, qID, $0) }
+                }
                 if mistakeMode { reviewLine(q) }
 
                 // 手写区和按钮在左，批改结果写在右边页边；页面窄时批改结果排在按钮下面
@@ -730,7 +619,6 @@ struct QuestionBlock: View {
             }
             .padding(.vertical, 28)
             .coordinateSpace(.named(Self.space))
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { blockHeight = $0 }
             .overlay(alignment: .bottom) {
                 // 题与题之间的分隔线，像笔记本上画的横线
                 Rectangle().fill(Color.secondary.opacity(0.2)).frame(height: 1)
