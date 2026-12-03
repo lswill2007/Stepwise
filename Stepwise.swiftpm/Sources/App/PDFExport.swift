@@ -286,6 +286,9 @@ struct PDFDocumentBuilder {
         for id in q.imageIDs {
             if let data = ImageStore.load(id) { body += "<div class=\"figure\">" + image(data, width: nil) + "</div>" }
         }
+        if q.drawnFigure == true, !q.imageIDs.isEmpty {
+            body += "<div style=\"font-size:.8em;color:#8e8e93;margin:-.3em 0 .7em\">" + L("示意图：AI 按题干画的，不是原题的图，以题干文字为准") + "</div>"
+        }
 
         if options.myWork { addWork(q) }
 

@@ -29,7 +29,7 @@ enum Tutor {
         4a. 【共用题干】几道题连在一起、共用同一段题干时——原文写着“根据以下材料回答第 5–7 题”“第 3、4 题共用题干”这类说明，或者后一题要用前一题题干里的条件、数据、图表才能做，或者按拆分要求把一道大题的各个小问分开成几道题——共用的那段题干只写一次，放进 <stem id="S1">…</stem>（和 <question> 并列，写在这几道题前面；第二组用 S2，依此类推），这几道题都加上 stem="S1"，各自的 <content> 里只写这一题（这一小问）自己的内容，不要重复题干。共用题干不能丢，也不能只放进第一道题里。共用题干带图时，这几道题每一道都要标出图。不共用题干的题不要写 stem。
         5. 忽略页眉页脚、页码、试卷说明等不属于题目的内容。
         6. 题中所有公式都转写成标准 LaTeX（行内 $...$，独立成行 $$...$$，化学式 $\\ce{...}$），保证和原题完全一致。
-        7. 题目中的图形无法照录时，用一句话描述它在题中的作用，如“（见图：直角三角形 $ABC$，$\\angle C=90^\\circ$）”。
+        \(hasImages ? "7. 题目中的图形无法照录时，用一句话描述它在题中的作用，如“（见图：直角三角形 $ABC$，$\\angle C=90^\\circ$）”。" : drawRuleZH)
         7a. 【表格】题目里的表格（数据表、对应值表、频数分布表、实验记录表等）要照原样转写成 Markdown 表格，放在它在原文里出现的位置（题干中间就放在题干中间），前后各空一行。不要用文字描述代替表格，不要漏掉任何一行、任何一格；空着的格子留空，要学生填的格子照原样写（原文是横线就写 ____）。格式跟着原表判断：
         - 对齐：一列一列地看原表，在分隔行里给每一列写对齐方式：这一列的内容在格子正中就写 :---:，贴着格子左边写 :---，贴着右边写 ---:。各列可以不一样（常见的是第一列文字靠左、数字列居中），不要一律写成居中。
         - 第一行和加粗：原表的第一行写在分隔行上面，不管它是不是表头（数据横着排的表，第一行就是第一行数据）；它不会自动加粗。原表里加粗的格子（常见于表头）用 **粗体**，没加粗的不要加粗。
@@ -87,7 +87,7 @@ enum Tutor {
         D. 选项四
         （不是选择题就没有选项行）
         </content>
-        <answer>
+        \(hasImages ? "" : "<figure>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 240\">…</svg>\n</figure>\n（只有按第 7 条要画图的题才写 figure，其他题不写）\n")<answer>
         原文附带的答案（没有就省略整个 answer 标签）
         </answer>
         </question>
@@ -110,6 +110,26 @@ enum Tutor {
         return s
     }
 
+    /// 内容只有文字、没有原图可截时：让模型按题干把图画出来（SVG），本机转成图片（见 FigureDraw）
+    static let drawRuleZH = """
+    7. 【画图】内容只有文字，看不到原题的图。题目要看图才能做（题干写着“如图”“如图所示”，或者讲的是几何图形、函数图像、数轴、坐标系里的点和线、简单电路、受力示意图这一类），而且题干文字给的条件足够把图确定下来时，按题干把图画出来：在这道题的 </content> 后面加 <figure>…</figure>，里面写一段完整的 SVG。
+    - 开头写 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 宽 高">，宽、高在 200–600 之间，图形四周留出空白。白底黑线：线条 stroke="#111" stroke-width="1.5" fill="none"，虚线用 stroke-dasharray="5 4"，不要彩色、不要填充大块颜色。
+    - 只用 line、polyline、polygon、path、circle、ellipse、rect、text、tspan、g 这些基本元素；不要用 script、image、foreignObject、style、动画和外部链接。
+    - 位置关系必须和题干一致：先按题干的条件（边长、角度、坐标、解析式）算出每个点的坐标，再画；垂直、平行、相切、中点、交点、在同一直线上这些关系要画准，长度按同一个比例。SVG 的 y 轴向下，画坐标系、函数图像时要把 y 翻过来。
+    - 题干里出现的点、线、角、长度、坐标轴都要画出来并标上。字母、数字用 <text>（font-size 14–16，font-family="Times New Roman, serif"，表示变量和点的字母加 font-style="italic"），写在点的旁边，不要压在线上，互相不要重叠。SVG 的文字里不能写 LaTeX（不要出现 $ 和反斜杠）：下标用 <tspan dy="4" font-size="10">1</tspan>，希腊字母、角度符号直接写字符（α、θ、°）。直角画上直角记号，相等的线段可以画上短划。
+    - 只画题干已经给出的东西：不要画要学生求的结果、解题用的辅助线和答案，也不要自己添条件；要由条件推出来的结论（比如切线和过切点的半径垂直）不要标出来。
+    - 一道题有几个图就写几个 <figure>。共用题干（4a）的图画在 <stem> 里面、题干文字后面，不要在每道题里重复画。
+    - 题干的条件不够把图确定下来时（只写“如图”而没有任何描述）不要硬画，在题干末尾加一句“（原题有图，文件里没有）”。不需要图的题不要画。表格照 7a 转写，不算图。
+    """
+
+    /// 跟在题目的图后面的一句说明。AI 按题干画的图可能画得不准，要说清楚以题干文字为准
+    static func figureNote(for q: Question) -> String {
+        q.drawnFigure == true
+            ? pick("（以上是按题干文字画的示意图，不是原题的图，可能画得不准：和题干文字不一致时以题干文字为准，不要从图上读出题干没给的条件）",
+                   "(Above is a sketch drawn from the text of the question, not the original figure, and it may be inaccurate: where it disagrees with the text, go by the text, and do not read off the sketch any condition the text does not give.)")
+            : pick("（以上是题目中的图，图形、表格以图片为准）", "(Above are the figures from the question; for figures and tables, go by the images.)")
+    }
+
     struct SplitItem {
         var label: String
         var content: String
@@ -121,6 +141,8 @@ enum Tutor {
         var hasFigure = false
         /// 图形在页面上的大致位置；只写了 figure="1" 时为空，附上整页
         var figures: [FigureBox] = []
+        /// 没有原图可截时模型按题干画的图（SVG 原文），见 FigureDraw
+        var drawings: [String] = []
     }
 
     /// 题号归一化（“Problem 7”“第7题”“7.”都视为同一题），用于合并重叠页中的重复题目
@@ -138,12 +160,20 @@ enum Tutor {
         let title = tag("title", in: text)
         // 几道题共用的题干：<stem id="S1">…</stem> 写在题目外面，题目用 stem="S1" 指过来
         var stems: [String: String] = [:]
+        var stemDrawings: [String: [String]] = [:]
         for block in blocks("stem", in: text) {
-            let body = block.body.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let id = block.attributes["id"], !id.isEmpty, !body.isEmpty { stems[id] = body }
+            let (drawings, rest) = takeDrawings(from: block.body)
+            let body = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let id = block.attributes["id"], !id.isEmpty, !body.isEmpty {
+                stems[id] = body
+                stemDrawings[id] = drawings
+            }
         }
         var items: [SplitItem] = []
         for (index, block) in blocks("question", in: text).enumerated() {
+            // 模型按题干画的图（<figure><svg>…</svg></figure>）先取出来，不要混进题干文字
+            let (drawings, blockBody) = takeDrawings(from: block.body)
+            let block = TagBlock(attributes: block.attributes, body: blockBody, range: block.range)
             let hasContentTag = tag("content", in: block.body) != nil
             var content = (tag("content", in: block.body) ?? block.body).trimmingCharacters(in: .whitespacesAndNewlines)
             // 模型有时把选项放在 <content> 外面（比如自己加一个 <options> 标签），拼回题干，不能丢
@@ -157,11 +187,13 @@ enum Tutor {
             let figure = FigureCrop.parse(block.attributes["figure"])
             var item = SplitItem(label: label, content: stripLeadingLabel(content, label: label), answer: answer,
                                  page: block.attributes["page"].flatMap { Int($0.filter(\.isNumber)) },
-                                 hasFigure: figure.hasFigure, figures: figure.boxes)
+                                 hasFigure: figure.hasFigure, figures: figure.boxes, drawings: drawings)
             // 共用题干：按编号去找；模型把题干直接写在题目里面（<stem>…</stem>）也认
             if let id = block.attributes["stem"], let stem = stems[id] {
                 item.stem = stem
                 item.stemID = id
+                // 题干的图排在这一题自己的图前面
+                item.drawings = (stemDrawings[id] ?? []) + item.drawings
             } else if hasContentTag, let inline = tag("stem", in: block.body)?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !inline.isEmpty {
                 item.stem = inline
@@ -782,6 +814,26 @@ enum Tutor {
     // MARK: - 标签解析
 
     /// 去掉指定标签块之后剩下的文字（再去掉残留的标签符号）
+    /// 取出 <figure>…</figure> 里的 SVG，返回剩下的文字。没套 figure、直接写的 <svg>…</svg> 也认
+    static func takeDrawings(from text: String) -> (drawings: [String], rest: String) {
+        guard text.range(of: "<svg", options: .caseInsensitive) != nil else { return ([], text) }
+        var rest = text
+        var drawings: [String] = []
+        for pattern in [#"<figure[^>]*>([\s\S]*?)</figure>"#, #"(<svg[\s\S]*?</svg>)"#] {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { continue }
+            let ns = rest as NSString
+            let matches = regex.matches(in: rest, range: NSRange(location: 0, length: ns.length))
+            for match in matches {
+                let body = ns.substring(with: match.range(at: 1))
+                if body.range(of: "<svg", options: .caseInsensitive) != nil { drawings.append(body) }
+            }
+            for match in matches.reversed() {
+                rest = (rest as NSString).replacingCharacters(in: match.range, with: "")
+            }
+        }
+        return (drawings, rest)
+    }
+
     static func textOutsideTags(_ names: [String], in text: String) -> String {
         var rest = text
         for name in names {

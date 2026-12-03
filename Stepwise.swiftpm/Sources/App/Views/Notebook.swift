@@ -564,6 +564,8 @@ struct QuestionBlock: View {
     @State private var showNudge = false
     /// 手写作答时点了“键盘”：打字框先显示出来（设置里没打开“键盘作答”也能打字）
     @State private var showTyping = false
+    /// 问一句再去掉 AI 画的示意图
+    @State private var confirmRemoveFigure = false
     /// 打字框正在输入（键盘开着）
     @FocusState private var typing: Bool
 
@@ -580,7 +582,21 @@ struct QuestionBlock: View {
                 }
                 RichText(q.content, scale: 1.08)
                 ForEach(q.imageIDs, id: \.self) { id in
-                    StoredImage(id: id, maxHeight: 420)
+                    StoredImage(id: id, maxHeight: q.drawnFigure == true ? 300 : 420)
+                }
+                // AI 按题干画的图：注明不是原题的图，画得不对可以去掉
+                if q.drawnFigure == true, !q.imageIDs.isEmpty {
+                    HStack(spacing: 10) {
+                        Label(L("示意图：AI 按题干画的，不是原题的图，以题干文字为准"), systemImage: "pencil.and.outline")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button(L("去掉图")) { confirmRemoveFigure = true }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+                            .confirmationDialog(L("去掉这道题的示意图？去掉后找不回来。"), isPresented: $confirmRemoveFigure, titleVisibility: .visible) {
+                                Button(L("去掉图"), role: .destructive) { store.removeDrawnFigure(setID, qID) }
+                            }
+                    }
                 }
                 // 在“有疑问”里补充的、题目原文没有的条件：一直列在题目下面，批改都按它来
                 if let given = q.supplements, !given.isEmpty {

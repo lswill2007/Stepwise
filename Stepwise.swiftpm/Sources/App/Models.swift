@@ -122,6 +122,8 @@ struct Question: Codable, Identifiable, Equatable {
     var stemGroup: UUID?
     /// 学生在“有疑问”里补充的、题目原文没有写出的数据或条件；批改、提示、答案都当作已知条件
     var supplements: [String]?
+    /// 题目的图是读取题目时 AI 按题干文字画的（文件里没有原图）：页面上注明，发给模型时说明以题干文字为准
+    var drawnFigure: Bool?
 
     var isStarred: Bool { starredAt != nil }
     /// 题目全文：共用题干连同这一题自己的内容

@@ -39,7 +39,7 @@ extension Tutor {
         4a. [Shared stem] When several consecutive questions share one stem — the original says something like "Questions 5–7 refer to the following information", or a later question needs the conditions, data or figure from an earlier question's stem, or the splitting instructions ask you to separate the sub-parts of one question into several questions — write the shared stem only once, inside <stem id="S1">…</stem> (a sibling of <question>, placed before those questions; use S2 for the second group, and so on), add stem="S1" to each of those questions, and put only that question's (that sub-part's) own text in its <content>, without repeating the stem. Never drop the shared stem, and never put it only in the first question. If the shared stem has a figure, mark the figure on every one of those questions. Questions that do not share a stem get no stem.
         5. Ignore headers, footers, page numbers, exam instructions and anything else that is not a question.
         6. Transcribe every formula in standard LaTeX (inline $...$, on its own line $$...$$, chemistry $\\ce{...}$), exactly matching the original.
-        7. If a figure in a question cannot be transcribed, describe its role in one sentence, e.g. "(See figure: right triangle $ABC$, $\\angle C=90^\\circ$)".
+        \(hasImages ? "7. If a figure in a question cannot be transcribed, describe its role in one sentence, e.g. \"(See figure: right triangle $ABC$, $\\angle C=90^\\circ$)\"." : drawRuleEN)
         7a. [Tables] A table in a question (data table, table of values, frequency table, results table, ...) must be transcribed as a Markdown table, exactly as in the original, at the place where it appears (in the middle of the stem if that is where it is), with a blank line before and after. Do not replace a table with a description, and do not drop any row or cell; leave empty cells empty, and copy cells the student must fill in as they are (write ____ if the original shows a blank line). Take the formatting from the original table:
         - Alignment: look at the original column by column and give every column an alignment in the separator row: content in the middle of its cells is :---:, against the left edge :---, against the right edge ---:. Columns may differ (often a left-aligned text column and centered number columns); do not make everything centered by default.
         - First row and bold: write the first row of the original above the separator row whether or not it is a header (in a table whose data runs across, the first row is simply the first row of data); it is not made bold automatically. Use **bold** for cells that are bold in the original (often the header), and do not bold the others.
@@ -97,7 +97,7 @@ extension Tutor {
         D. Choice four
         (no choice lines if it is not multiple choice)
         </content>
-        <answer>
+        \(hasImages ? "" : "<figure>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 240\">…</svg>\n</figure>\n(write figure only for a question that rule 7 says needs a drawing; leave it out otherwise)\n")<answer>
         The answer included in the file (leave out the whole answer tag if there is none)
         </answer>
         </question>
@@ -119,6 +119,18 @@ extension Tutor {
         """
         return s
     }
+
+    /// Text-only content, nothing to crop: have the model draw the figure from the stem as SVG (see FigureDraw)
+    static let drawRuleEN = """
+    7. [Draw the figure] The content is text only, so the original figures are not visible. When a question needs a figure to be worked (the stem says "as shown", "in the figure", "in the diagram", or it is about a geometric figure, the graph of a function, a number line, points and lines in a coordinate plane, a simple circuit, a force diagram and the like) and the text of the stem gives enough to determine the figure, draw it from the stem: after that question's </content>, add <figure>…</figure> containing one complete SVG.
+    - Start with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H">, with W and H between 200 and 600, and leave a margin around the drawing. Black lines on white: stroke="#111" stroke-width="1.5" fill="none", dashed lines with stroke-dasharray="5 4"; no colors and no large filled areas.
+    - Use only basic elements: line, polyline, polygon, path, circle, ellipse, rect, text, tspan, g. No script, image, foreignObject, style, animation or external links.
+    - The geometry must agree with the stem: first compute the coordinates of every point from the given conditions (side lengths, angles, coordinates, equations), then draw. Perpendicular, parallel, tangent, midpoint, intersection and collinear relations must be exact, and lengths must be to one scale. The SVG y-axis points down, so flip y when drawing coordinate axes or graphs.
+    - Draw and label every point, line, angle, length and axis mentioned in the stem. Use <text> for letters and numbers (font-size 14–16, font-family="Times New Roman, serif", font-style="italic" for letters that name variables and points), placed next to the point, not on top of a line and not overlapping each other. No LaTeX inside SVG text (no $ and no backslashes): write a subscript as <tspan dy="4" font-size="10">1</tspan>, and Greek letters and the degree sign as plain characters (α, θ, °). Mark right angles with a right-angle mark; equal segments may get tick marks.
+    - Draw only what the stem states: not the result the student must find, not construction lines used in a solution, not the answer, and no conditions of your own; do not mark conclusions that have to be deduced from the conditions (for example that a tangent is perpendicular to the radius at the point of tangency).
+    - Write one <figure> per figure. The figure of a shared stem (4a) goes inside <stem>, after the stem's text; do not repeat it in each question.
+    - If the stem does not give enough to determine the figure (it only says "as shown" with no description), do not force a drawing; add "(The original has a figure that is not in the file.)" at the end of the stem. Do not draw for questions that need no figure. Tables are transcribed as in 7a and are not figures.
+    """
 
     static func missingOptionsFollowUp(labels: [String]) -> String {
         guard AILanguage.isEnglish else { return missingOptionsFollowUpZH(labels: labels) }

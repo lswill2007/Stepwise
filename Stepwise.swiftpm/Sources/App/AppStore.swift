@@ -1159,7 +1159,7 @@ final class AppStore: ObservableObject {
             guard let q = question(setID, id) else { return nil }
             let images = q.imageIDs.compactMap(ImageStore.load).map(LLMContent.image)
             return (id, Tutor.presolveSystem(for: q, siblings: stemSiblings(setID, id)),
-                    [LLMMessage(role: .user, parts: images + [.text(Tutor.presolveInstruction)])])
+                    [LLMMessage(role: .user, parts: images + [.text((q.drawnFigure == true && !images.isEmpty ? Tutor.figureNote(for: q) + "\n" : "") + Tutor.presolveInstruction)])])
         }
         Task { [weak self] in
             for start in stride(from: 0, to: jobs.count, by: 2) {
@@ -1478,7 +1478,7 @@ final class AppStore: ObservableObject {
         var result: [LLMMessage] = []
         let questionImages = q.imageIDs.compactMap(ImageStore.load).map(LLMContent.image)
         if !questionImages.isEmpty {
-            result.append(LLMMessage(role: .user, parts: questionImages + [.text(Tutor.pick("（以上是题目中的图，图形、表格以图片为准）", "(Above are the figures from the question; for figures and tables, go by the images.)"))]))
+            result.append(LLMMessage(role: .user, parts: questionImages + [.text(Tutor.figureNote(for: q))]))
         }
 
         switch purpose {
@@ -1587,6 +1587,7 @@ final class AppStore: ObservableObject {
         var suggestedTitle: String?
         var failedParts: [Int] = []
         var firstError: Error?
+        var drawnCache: [String: Data?] = [:]   // 共用题干的图几道题各存一份，但只画一次
 
         for (index, chunk) in chunks.enumerated() {
             let parsed: Parsed
@@ -1636,13 +1637,16 @@ final class AppStore: ObservableObject {
                     }
                     // 先拆到的那份没认出图，这一份认出来了
                     if questions[existing].imageIDs.isEmpty {
-                        questions[existing].imageIDs = await Self.figureImages(for: item, in: chunk.images).map(ImageStore.save)
+                        let figures = await Self.figures(for: item, in: chunk.images, drawn: &drawnCache)
+                        questions[existing].imageIDs = figures.ids
+                        questions[existing].drawnFigure = figures.drawn ? true : nil
                     }
                     continue
                 }
-                let imageIDs = await Self.figureImages(for: item, in: chunk.images).map(ImageStore.save)
+                let figures = await Self.figures(for: item, in: chunk.images, drawn: &drawnCache)
                 var question = Question(label: item.label, content: item.content,
-                                        referenceAnswer: item.answer, imageIDs: imageIDs)
+                                        referenceAnswer: item.answer, imageIDs: figures.ids)
+                if figures.drawn { question.drawnFigure = true }
                 if let stem = item.stem, let groupKey {
                     let group = stemGroups[groupKey] ?? UUID()
                     stemGroups[groupKey] = group
@@ -1667,6 +1671,33 @@ final class AppStore: ObservableObject {
 }
 
 extension AppStore {
+    /// 题目的图，存好后的文件名。有原图就截图；内容只有文字、模型按题干画了图（SVG）时转成图片，drawn 为 true
+    static func figures(for item: Tutor.SplitItem, in pages: [Data],
+                        drawn cache: inout [String: Data?]) async -> (ids: [String], drawn: Bool) {
+        let cropped = await figureImages(for: item, in: pages)
+        if !cropped.isEmpty { return (cropped.map(ImageStore.save), false) }
+        var ids: [String] = []
+        for svg in item.drawings.prefix(4) {
+            let data: Data?
+            if let known = cache[svg] { data = known } else {
+                data = await FigureDraw.render(svg)
+                cache[svg] = data
+            }
+            if let data { ids.append(ImageStore.save(data)) }
+        }
+        return (ids, !ids.isEmpty)
+    }
+
+    /// 去掉 AI 按题干画的图（画得不对时）
+    func removeDrawnFigure(_ setID: UUID, _ qID: UUID) {
+        mutate(setID, qID) { q in
+            guard q.drawnFigure == true else { return }
+            ImageStore.delete(q.imageIDs)
+            q.imageIDs = []
+            q.drawnFigure = nil
+        }
+    }
+
     /// 题目的图：按模型给的位置从页面里截出图形；没给位置、或位置不对时附上整页
     nonisolated static func figureImages(for item: Tutor.SplitItem, in pages: [Data]) async -> [Data] {
         guard item.hasFigure, !pages.isEmpty else { return [] }

@@ -897,3 +897,6 @@
 "停笔多久后提醒" = "Remind Me After a Pause";
 "做题时这么久没写字，就在按钮下面提醒可以点“检查”看下一步怎么写" = "If you haven't written for this long, a note under the buttons reminds you that Check shows the next step";
 "AI 检查和给答案时不用这些知识点，改用你学过的方法。在 AI 回复下面点“没学过”会自动加到这里；学过以后向左滑删掉。" = "When checking or giving solutions, the AI won't use these topics and will use methods you've learned instead. Tapping “Not Learned” under an AI reply adds the topic here; swipe left to remove it once you've learned it.";
+"示意图：AI 按题干画的，不是原题的图，以题干文字为准" = "Sketch drawn by AI from the question text, not the original figure. Go by the text.";
+"去掉图" = "Remove Figure";
+"去掉这道题的示意图？去掉后找不回来。" = "Remove this question's sketch? It can't be brought back.";
