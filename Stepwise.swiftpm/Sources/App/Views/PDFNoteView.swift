@@ -24,6 +24,8 @@ struct PDFNoteView: View {
     /// 捏的中心在页面内容里的位置（按内容大小的比例）
     @State private var pinchAnchor: UnitPoint = .top
     @State private var zoomer = PDFZoomController()
+    /// 现在排出来的是哪几页（屏幕上看得见的，加上上下各一屏）。其余的页只占位置
+    @State private var shown: Range<Int> = 0..<3
     @Environment(\.scenePhase) private var scenePhase
 
     static let zoomRange: ClosedRange<CGFloat> = 0.5...5
@@ -32,6 +34,9 @@ struct PDFNoteView: View {
     final class Reading {
         var frames: [UUID: CGRect] = [:]
         var ready = false
+        /// 页面正在变宽变窄（转屏、收起拉出左栏）：这段时间里顶上一直对着这一页的这个位置
+        var held: PDFPageLayout.Anchor?
+        var heldGeneration = 0
         static let line: CGFloat = 60
 
         var position: ReadingPosition? {
@@ -44,32 +49,42 @@ struct PDFNoteView: View {
 
     var body: some View {
         if let doc = store.note(noteID), let pdf = doc.pdf {
-            ScrollViewReader { proxy in
-                ScrollView([.vertical, .horizontal]) {
-                    // 页和页之间、顶上的留白都跟着放大：整页内容等比例变大，捏的中心才对得准
-                    LazyVStack(spacing: 14 * zoom) {
-                        ForEach(Array(pdf.pages.enumerated()), id: \.element.id) { index, page in
-                            pageView(page, index: index, count: pdf.pages.count, file: pdf.file)
-                                .id(page.id)
-                        }
-                        // 给底部的工具条留位置
-                        Color.clear.frame(height: 150)
+            let layout = pageLayout(pdf, zoom: zoom)
+            let range = shown.clamped(to: 0..<pdf.pages.count)
+            ScrollView([.vertical, .horizontal]) {
+                // 每一页多高是知道的：整篇按每页的实际大小排，页和页之间、顶上的留白都跟着放大。
+                // 不用 LazyVStack：它没排出来的页高度是估的，放大缩小以后前面那些页的位置对不上，
+                // 松手时按比例滚过去就落到了别的页上。这里只把看得见的几页排出来，上下用两块空白顶着，位置是算出来的
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: range.isEmpty ? layout.total : layout.tops[range.lowerBound])
+                    ForEach(range.map { (index: $0, page: pdf.pages[$0]) }, id: \.page.id) { item in
+                        pageView(item.page, index: item.index, count: pdf.pages.count, file: pdf.file)
+                            .padding(.bottom, layout.gap)
                     }
-                    .frame(width: max(columnWidth(zoom), 0))
-                    .padding(.top, 20 * zoom)
-                    .frame(width: contentWidth(zoom))
-                    .scaleEffect(pinch, anchor: pinchAnchor)
-                    .background { PDFZoomFinder(controller: zoomer).allowsHitTesting(false) }
+                    if !range.isEmpty { Color.clear.frame(height: max(layout.total - layout.tops[range.upperBound - 1] - layout.heights[range.upperBound - 1] - layout.gap, 0)) }
                 }
-                .onAppear { restorePosition(proxy, pdf: pdf) }
-                // 中间一栏的页码：点哪一页翻到哪一页
-                .onChange(of: store.noteJump) {
-                    guard let target = store.noteJump else { return }
-                    reading.ready = true
-                    withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(target, anchor: .top) }
-                    store.noteJump = nil
-                }
+                .frame(width: max(columnWidth(zoom), 0), height: layout.total, alignment: .top)
+                // 滚到哪了：看得见的这一段里有哪几页
+                .onGeometryChange(for: Range<Int>.self) { proxy in
+                    guard let bounds = proxy.bounds(of: .scrollView), bounds.height > 0 else { return range }
+                    return layout.pages(from: bounds.minY - bounds.height, to: bounds.maxY + bounds.height)
+                } action: { shown = $0 }
+                .frame(width: contentWidth(zoom))
+                .scaleEffect(pinch, anchor: pinchAnchor)
+                .background { PDFZoomFinder(controller: zoomer).allowsHitTesting(false) }
             }
+            .onAppear { restorePosition(pdf: pdf) }
+            // 中间一栏的页码：点哪一页翻到哪一页
+            .onChange(of: store.noteJump) {
+                guard let target = store.noteJump else { return }
+                reading.ready = true
+                if let index = pdf.pages.firstIndex(where: { $0.id == target }) {
+                    zoomer.scroll(toTop: pageLayout(pdf, zoom: zoom).tops[index], animated: true)
+                }
+                store.noteJump = nil
+            }
+            // 页面变宽变窄（转屏、收起拉出左栏、分屏）：每一页跟着变大变小，顶上看着的那一页还在顶上
+            .onChange(of: width) { old, new in keepPage(pdf: pdf, from: old, to: new) }
             // 量的是外面给的宽度，不是里面内容的宽度（见 NoteDocView）
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background(Ink.paper)
@@ -162,8 +177,31 @@ struct PDFNoteView: View {
     private var pagePadding: CGFloat { width >= 1000 ? 32 : 16 }
 
     /// 没放大时一页显示多宽：占满页面，最宽 900（再宽字太大，一屏看不了几行）
-    private var baseColumn: CGFloat {
-        min(max(width - pagePadding * 2, 0), NotePDF.paperWidth * 1.25)
+    private var baseColumn: CGFloat { Self.baseColumn(width) }
+
+    private static func baseColumn(_ width: CGFloat) -> CGFloat {
+        min(max(width - (width >= 1000 ? 32 : 16) * 2, 0), NotePDF.paperWidth * 1.25)
+    }
+
+    /// 每一页排在哪：页面这么宽、放大这么多的时候
+    private func pageLayout(_ pdf: NotePDF, zoom: CGFloat, width: CGFloat? = nil) -> PDFPageLayout {
+        PDFPageLayout(pages: pdf.pages, column: Self.baseColumn(width ?? self.width) * zoom, zoom: zoom)
+    }
+
+    /// 页面变宽变窄以后，顶上看着的那一页的那个位置还在顶上
+    private func keepPage(pdf: NotePDF, from old: CGFloat, to new: CGFloat) {
+        guard old > 0, new > 0, reading.ready || reading.held != nil, let top = zoomer.topY else { return }
+        let anchor = reading.held ?? pageLayout(pdf, zoom: zoom, width: old).anchor(at: top)
+        // 左栏收起、拉出是一帧一帧变宽的：这一阵都对着同一个位置，停下来再放开
+        reading.held = anchor
+        reading.heldGeneration += 1
+        let generation = reading.heldGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if generation == reading.heldGeneration { reading.held = nil }
+        }
+        let layout = pageLayout(pdf, zoom: zoom, width: new)
+        let content = max(new, Self.baseColumn(new) * zoom + (new >= 1000 ? 32 : 16) * 2)
+        zoomer.scroll(toTop: layout.y(of: anchor), contentSize: CGSize(width: content, height: layout.total))
     }
 
     private func columnWidth(_ zoom: CGFloat) -> CGFloat { baseColumn * zoom }
@@ -182,13 +220,18 @@ struct PDFNoteView: View {
         let oldLeft = (contentWidth(old) - columnWidth(old)) / 2
         let newLeft = (contentWidth(target) - columnWidth(target)) / 2
         let offset = CGPoint(x: newLeft + (point.x - oldLeft) * ratio - viewport.x, y: point.y * ratio - viewport.y)
+        guard let pdf = store.note(noteID)?.pdf else { return }
+        let layout = pageLayout(pdf, zoom: target)
+        let height = zoomer.viewportHeight
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             zoom = target
             pinch = 1
+            // 新位置上的几页跟着这一次一起排出来，不等滚过去以后再补
+            shown = layout.pages(from: offset.y - height, to: offset.y + height * 2)
         }
-        zoomer.scroll(to: offset, contentWidth: contentWidth(target))
+        zoomer.scroll(to: offset, contentSize: CGSize(width: contentWidth(target), height: layout.total))
     }
 
     /// 顶栏的比例按钮：回到指定大小，屏幕中间看着的地方不动
@@ -250,23 +293,105 @@ struct PDFNoteView: View {
         }
     }
 
+    /// 把正对着的那个位置（reading.held）滚到顶上
+    private func scrollToHeld(pdf: NotePDF) {
+        guard let anchor = reading.held else { return }
+        let layout = pageLayout(pdf, zoom: zoom)
+        zoomer.scroll(toTop: layout.y(of: anchor), contentSize: CGSize(width: contentWidth(zoom), height: layout.total))
+    }
+
     /// 打开时回到上次看到的那一页
-    private func restorePosition(_ proxy: ScrollViewProxy, pdf: NotePDF) {
+    private func restorePosition(pdf: NotePDF, attempt: Int = 0) {
         guard let item = ReadingPosition.load(noteID)?.item, pdf.pages.first?.id != item,
-              pdf.pages.contains(where: { $0.id == item }) else {
+              let index = pdf.pages.firstIndex(where: { $0.id == item }) else {
             reading.ready = true
             return
         }
         // 等页面量好宽度、排好版再翻过去
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            proxy.scrollTo(item, anchor: .top)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { reading.ready = true }
+            guard width > 0, zoomer.isAttached else {
+                if attempt < 20 { restorePosition(pdf: pdf, attempt: attempt + 1) } else { reading.ready = true }
+                return
+            }
+            // 刚打开的这一阵页面宽度还会变（左栏、设置页出来）：一直对着这一页，见 keepPage
+            reading.held = PDFPageLayout.Anchor(index: index, part: 0)
+            reading.heldGeneration += 1
+            let generation = reading.heldGeneration
+            scrollToHeld(pdf: pdf)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                // 这中间没有别的动作：再对一次（刚打开时系统可能把页面摆回最上面），然后放开
+                if generation == reading.heldGeneration {
+                    scrollToHeld(pdf: pdf)
+                    reading.held = nil
+                }
+                reading.ready = true
+            }
         }
     }
 
     private func savePosition() {
         guard reading.ready, let position = reading.position else { return }
         ReadingPosition.save(position, for: noteID)
+    }
+}
+
+/// 每一页排在哪里：页的大小是知道的，整篇的排版直接算出来（见 PDFNoteView 里不用 LazyVStack 的说明）
+struct PDFPageLayout {
+    /// 每一页顶边在内容里的 y
+    private(set) var tops: [CGFloat] = []
+    private(set) var heights: [CGFloat] = []
+    /// 页和页之间空多少
+    let gap: CGFloat
+    /// 整篇多高（连同顶上的留白、最下面给工具条留的位置）
+    private(set) var total: CGFloat = 0
+
+    /// 顶上那条线对着哪一页的哪里（part：从这一页顶边往下，占这一页高度的多少；落在页和页之间的空里就比 1 大一点）
+    struct Anchor {
+        var index: Int
+        var part: CGFloat
+    }
+
+    init(pages: [NotePDF.Page], column: CGFloat, zoom: CGFloat) {
+        gap = 14 * zoom
+        var y = 20 * zoom
+        tops.reserveCapacity(pages.count)
+        heights.reserveCapacity(pages.count)
+        for page in pages {
+            let height = column * page.height / max(page.width, 1)
+            tops.append(y)
+            heights.append(height)
+            y += height + gap
+        }
+        // 给底部的工具条留位置
+        total = y + 150
+    }
+
+    /// 最后一页顶边不超过 y 的那一页
+    private func index(at y: CGFloat) -> Int {
+        var low = 0, high = tops.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if tops[middle] <= y { low = middle } else { high = middle - 1 }
+        }
+        return max(low, 0)
+    }
+
+    /// 内容里从 minY 到 maxY 这一段碰到哪几页
+    func pages(from minY: CGFloat, to maxY: CGFloat) -> Range<Int> {
+        guard !tops.isEmpty else { return 0..<0 }
+        let first = index(at: minY), last = index(at: max(maxY, minY))
+        return first..<(last + 1)
+    }
+
+    func anchor(at y: CGFloat) -> Anchor {
+        guard !tops.isEmpty else { return Anchor(index: 0, part: 0) }
+        let i = index(at: y)
+        return Anchor(index: i, part: (y - tops[i]) / max(heights[i], 1))
+    }
+
+    func y(of anchor: Anchor) -> CGFloat {
+        guard tops.indices.contains(anchor.index) else { return 0 }
+        return tops[anchor.index] + anchor.part * heights[anchor.index]
     }
 }
 
@@ -313,6 +438,8 @@ final class PDFZoomController: NSObject {
         guard let scroll = scrollView else { return }
         switch gesture.state {
         case .began:
+            // 刚划了一下、页面还在滑：先停住。不停的话捏的时候页面接着滑，松手又按开始捏那一刻的位置摆回去
+            if scroll.isDecelerating { scroll.setContentOffset(scroll.contentOffset, animated: false) }
             // 滚动视图自己的坐标就是内容的坐标（已经算上滚到哪里）
             anchor = gesture.location(in: scroll)
             viewport = CGPoint(x: anchor.x - scroll.contentOffset.x, y: anchor.y - scroll.contentOffset.y)
@@ -344,41 +471,105 @@ final class PDFZoomController: NSObject {
         #endif
     }
 
+    var isAttached: Bool {
+        #if os(iOS)
+        return scrollView != nil
+        #else
+        return false
+        #endif
+    }
+
+    /// 看得见的这一块多高
+    var viewportHeight: CGFloat {
+        #if os(iOS)
+        return scrollView?.bounds.height ?? 0
+        #else
+        return 0
+        #endif
+    }
+
+    /// 看得见的这一块（标题栏下面）顶上那条线在内容里的 y
+    var topY: CGFloat? {
+        #if os(iOS)
+        guard let scroll = scrollView else { return nil }
+        return scroll.contentOffset.y + scroll.adjustedContentInset.top
+        #else
+        return nil
+        #endif
+    }
+
     /// 页面按新的大小排好以后滚到 offset。
     ///
     /// 新的大小要等这一轮刷新才排出来。等排好以后隔一帧再滚的话，中间那一帧是“新的大小、旧的滚动位置”：
     /// 页面连同上面写的字先闪到别处再跳回来。所以盯着内容大小：它一变成新的（排版的当场，还没画到屏幕上）就滚过去，
-    /// 屏幕上看到的第一帧位置就是对的。之后一小段时间里内容的高度还可能再变（下面的页陆续排出来），变了再对一次
-    func scroll(to offset: CGPoint, contentWidth: CGFloat) {
+    /// 屏幕上看到的第一帧位置就是对的。内容大小是算出来的（见 PDFPageLayout），宽和高都对上才滚
+    func scroll(to offset: CGPoint, contentSize: CGSize) {
         #if os(iOS)
+        start(Pending(x: offset.x, y: offset.y, size: contentSize))
+        #endif
+    }
+
+    /// 同上，把内容里的 y 这条线滚到看得见区域的顶上（标题栏下面），左右不动
+    func scroll(toTop y: CGFloat, contentSize: CGSize) {
+        #if os(iOS)
+        guard let scroll = scrollView else { return }
+        start(Pending(x: nil, y: y - scroll.adjustedContentInset.top, size: contentSize))
+        #endif
+    }
+
+    /// 排版没变，直接滚：内容里的 y 这条线到看得见区域的顶上
+    func scroll(toTop y: CGFloat, animated: Bool) {
+        #if os(iOS)
+        guard let scroll = scrollView else { return }
+        scrollGeneration += 1
+        endPending()
+        let target = clamped(CGPoint(x: scroll.contentOffset.x, y: y - scroll.adjustedContentInset.top), in: scroll)
+        scroll.setContentOffset(target, animated: animated)
+        #endif
+    }
+
+    #if os(iOS)
+    private struct Pending {
+        /// nil：左右不动
+        var x: CGFloat?
+        var y: CGFloat
+        /// 排好以后内容该有多大
+        var size: CGSize
+    }
+
+    private var pending: Pending?
+    private var sizeObservation: NSKeyValueObservation?
+
+    private func start(_ target: Pending) {
         scrollGeneration += 1
         let generation = scrollGeneration
         guard let scroll = scrollView else { return }
-        pending = (offset, contentWidth)
+        pending = target
         sizeObservation = scroll.observe(\.contentSize) { [weak self] _, _ in self?.applyPending() }
         applyPending()
         // 手指开始拖、或者过了一会儿：不再管
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self, generation == self.scrollGeneration else { return }
-            self.applyPending()
+            // 内容大小一直没对上（不该有）：也滚过去，不停在旧位置
+            self.applyPending(force: true)
             self.endPending()
         }
-        #endif
     }
 
-    #if os(iOS)
-    private var pending: (offset: CGPoint, contentWidth: CGFloat)?
-    private var sizeObservation: NSKeyValueObservation?
-
-    private func applyPending() {
-        guard let pending, let scroll = scrollView else { return }
-        if scroll.isTracking || scroll.isDragging { endPending(); return }
-        // 内容还是旧的大小：等它变
-        guard abs(scroll.contentSize.width - pending.contentWidth) <= 1 else { return }
+    private func clamped(_ offset: CGPoint, in scroll: UIScrollView) -> CGPoint {
         let inset = scroll.adjustedContentInset
         let maxX = max(-inset.left, scroll.contentSize.width - scroll.bounds.width + inset.right)
         let maxY = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
-        let target = CGPoint(x: min(max(pending.offset.x, -inset.left), maxX), y: min(max(pending.offset.y, -inset.top), maxY))
+        return CGPoint(x: min(max(offset.x, -inset.left), maxX), y: min(max(offset.y, -inset.top), maxY))
+    }
+
+    private func applyPending(force: Bool = false) {
+        guard let pending, let scroll = scrollView else { return }
+        if scroll.isTracking || scroll.isDragging { endPending(); return }
+        // 内容还是旧的大小：等它变
+        guard force || (abs(scroll.contentSize.width - pending.size.width) <= 1
+                        && abs(scroll.contentSize.height - pending.size.height) <= 1) else { return }
+        let target = clamped(CGPoint(x: pending.x ?? scroll.contentOffset.x, y: pending.y), in: scroll)
         if abs(target.x - scroll.contentOffset.x) > 0.5 || abs(target.y - scroll.contentOffset.y) > 0.5 {
             scroll.setContentOffset(target, animated: false)
         }
