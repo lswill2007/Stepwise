@@ -910,3 +910,10 @@
 "至少选一页。" = "Select at least one page.";
 "点下面的页面可以选上或去掉。没选的页不会导入。" = "Tap a page below to include or leave it out. Pages you leave out aren't imported.";
 "正在读取 PDF…" = "Reading PDF…";
+
+/* 套索 */
+"拷贝" = "Copy";
+"剪切" = "Cut";
+"复制" = "Duplicate";
+"旋转" = "Rotate";
+"选中的笔迹" = "Selected ink";

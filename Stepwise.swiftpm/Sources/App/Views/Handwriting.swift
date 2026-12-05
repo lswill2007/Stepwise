@@ -745,6 +745,24 @@ final class PadCanvasView: PKCanvasView {
     /// 上一次换算的结果：没变的笔画直接用，来回换算不会带来浮点误差
     private var converted: (canvas: PKDrawing, paper: PKDrawing)?
 
+    // MARK: 套索选中的笔迹（见 InkLasso.swift）
+
+    /// 套索选中、拿起来的几笔。这时画布上显示的是去掉它们的笔迹，完整的在 HandwritingModel.drawing 里
+    var lasso: InkSelection?
+    /// 手写区写到底会自己加长（做题的手写区、白板）：选中的笔迹可以往下挪出现在的范围
+    var growsDown = false
+    private var settingForLasso = false
+
+    /// 套索自己换画布上的笔迹（拿起来、放回去）：不算用户写的，也不让选框作废
+    func setForLasso(_ newDrawing: PKDrawing) {
+        guard paperDrawing != newDrawing else { return }
+        settingForLasso = true
+        isRefreshing = true
+        paperDrawing = newDrawing
+        isRefreshing = false
+        settingForLasso = false
+    }
+
     /// 纸的坐标下的笔迹
     var paperDrawing: PKDrawing {
         get {
@@ -766,6 +784,8 @@ final class PadCanvasView: PKCanvasView {
             return paper
         }
         set {
+            // 别处用代码换了画布上的笔迹（撤销、擦掉全部、排版挪动）：换上来的是完整的笔迹，选框作废
+            if let lasso, !settingForLasso { lasso.drop(restore: false, ghost: false) }
             guard overflow > 0 else { drawing = newValue; return }
             let shown = newValue.transformed(using: toCanvas)
             converted = (shown, newValue)
@@ -887,7 +907,12 @@ final class InkTools: ObservableObject {
     enum Tool { case pen, marker, eraser, lasso, ask }
     enum EraserKind: String { case area, stroke }
 
-    @Published var tool: Tool = .pen
+    @Published var tool: Tool = .pen {
+        // 换了别的工具：套索选中的笔迹放下
+        didSet { if tool != .lasso { selection?.drop(); InkPasteBubble.hide() } }
+    }
+    /// 套索现在选中的笔迹（整本只有一处）
+    weak var selection: InkSelection?
     @Published var eraserKind: EraserKind {
         didSet { UserDefaults.standard.set(eraserKind.rawValue, forKey: "handwritingEraserKind") }
     }
@@ -1015,9 +1040,9 @@ final class InkTools: ObservableObject {
         case .marker:
             return PKInkingTool(.marker, color: UIColor(hex: markerColor).withAlphaComponent(markerOpacity), width: markerWidth)
         case .eraser: return eraserKind == .stroke ? PKEraserTool(.vector) : PKEraserTool(.bitmap, width: eraserWidth)
-        case .lasso: return PKLassoTool()
-        // 墨水透明：纸上看到的是画布自己画的深蓝虚线（PadCanvasView.drawsAskOutline）
-        case .ask: return PKInkingTool(.monoline, color: .clear, width: 2)
+        // 墨水透明：纸上看到的是画布自己画的深蓝虚线（PadCanvasView.drawsAskOutline）。
+        // 套索也是圈一笔、这一笔不留（见 InkLasso.swift），不用 PencilKit 自带的套索
+        case .lasso, .ask: return PKInkingTool(.monoline, color: .clear, width: 2)
         }
     }
 
@@ -1080,6 +1105,8 @@ final class InkTools: ObservableObject {
     /// 撤销它纸上什么也不变，看起来就是按了没反应、最后一笔撤不掉：这种空的一步跳过，接着做下一步。
     /// 只跳过 PencilKit 自己的“加了一笔”，别的（比如输入框里的撤销）照常一次一步
     private func step(undo: Bool) {
+        // 套索选着笔迹：先放下（画布换回完整的笔迹），再撤销
+        selection?.drop(ghost: false)
         guard let canvas = active?.canvas, let manager = canvas.undoManager else { return }
         for _ in 0..<8 {
             guard undo ? manager.canUndo : manager.canRedo else { return }
@@ -1278,6 +1305,8 @@ final class HandwritingModel: ObservableObject {
     var onEraserTouch: ((CGPoint) -> Void)?
     /// 圈选提问画完一笔时交给这里（白板：按圈的形状选出里面的笔迹），不设就按圈住的方框处理
     var onCircleStroke: ((PKStroke) -> Void)?
+    /// 套索选中的笔迹变了（选中、挪动之后；放下时为 nil）。白板：选中的这些可以发给 AI 检查
+    var onLassoSelection: (((strokes: [PKStroke], bounds: CGRect)?) -> Void)?
     /// 手写区上要不要标出圈选提问的蓝框。一开始继续写字就藏起来，免得挡着书写；点页边的“问”再显示
     @Published var askRegionVisible = false
 
@@ -1343,8 +1372,13 @@ final class HandwritingModel: ObservableObject {
         guard let canvas, key != appliedTools else { return }
         appliedTools = key
         canvas.tool = tools.pkTool()
-        canvas.drawsAskOutline = tools.tool == .ask
-        canvas.drawingPolicy = tools.allowFinger && !pencilOnly ? .anyInput : .pencilOnly
+        canvas.drawsAskOutline = tools.tool == .ask || tools.tool == .lasso
+        var fingerWrites = tools.allowFinger && !pencilOnly
+        #if targetEnvironment(simulator)
+        // 模拟器里没有笔：测试整页涂鸦（只认笔）时让手指也能写
+        if tools.allowFinger, UserDefaults.standard.bool(forKey: "inkTestPageInkFinger") { fingerWrites = true }
+        #endif
+        canvas.drawingPolicy = fingerWrites ? .anyInput : .pencilOnly
     }
 
     func drawingChanged(_ newDrawing: PKDrawing) {
@@ -1685,6 +1719,8 @@ struct NotebookCanvas: UIViewRepresentable {
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
         canvas.overflow = overflow
+        // 做题的手写区写到底会自己加长
+        canvas.growsDown = host == nil
         canvas.delegate = context.coordinator
         // Apple Pencil 双击 / 捏合切换橡皮擦
         let pencil = UIPencilInteraction()
@@ -1705,10 +1741,10 @@ struct NotebookCanvas: UIViewRepresentable {
         if model.canvas !== uiView { model.attach(uiView) } else { model.applyTools() }
     }
 
-    /// 涂鸦层：书写手势挂到文字视图上，画布不挡触摸；框选时画布要能拖动选中的笔迹
+    /// 涂鸦层：书写手势挂到文字视图上，画布不挡触摸（套索选中的笔迹在窗口上的浮层里拖，见 InkLasso.swift）
     private func attachToHost(_ canvas: PadCanvasView) {
         guard let host else { return }
-        canvas.isUserInteractionEnabled = tools.tool == .lasso
+        canvas.isUserInteractionEnabled = false
         if let target = host.view, canvas.drawingGestureRecognizer.view !== target {
             target.addGestureRecognizer(canvas.drawingGestureRecognizer)
         }
@@ -1829,7 +1865,11 @@ struct NotebookCanvas: UIViewRepresentable {
                 }
                 let byPen = penDown
                 penDown = false
-                if byPen, model.tools.tool == .ask, let stroke = pad.paperDrawing.strokes.last {
+                if byPen, model.tools.tool == .lasso, let stroke = pad.paperDrawing.strokes.last {
+                    // 套索圈的这一笔不留：选出圈里的笔迹（画布到时候换成去掉选中那几笔的）
+                    discard(stroke)
+                    lassoed(stroke, on: pad)
+                } else if byPen, model.tools.tool == .ask, let stroke = pad.paperDrawing.strokes.last {
                     // 圈的这一笔不留：只放回恢复的笔迹
                     discard(stroke)
                     DispatchQueue.main.async { pad.whenIdle { pad.paperDrawing = pending } }
@@ -1842,6 +1882,25 @@ struct NotebookCanvas: UIViewRepresentable {
             // 恢复、重新放入笔迹时的变化不算；把圈选的一笔撤掉时也会进来，笔迹没变就不算
             guard pad.pendingDrawing == nil, !pad.isRefreshing else { return }
             let onCanvas = pad.paperDrawing
+            // 套索：刚圈完一笔（墨水是透明的）—— 这一笔不留，选出圈里的笔迹
+            if model.tools.tool == .lasso, let stroke = onCanvas.strokes.last, stroke.ink.color.cgColor.alpha == 0,
+               !discardedCircles.contains(CircleKey(stroke)) {
+                penDown = false
+                discard(stroke)
+                lassoed(stroke, on: pad)
+                return
+            }
+            // 套索选着笔迹：画布上显示的不是完整的笔迹，这时的变化都不算；拿掉的圈被 PencilKit 放回来了就再拿掉
+            if pad.lasso != nil {
+                penDown = false
+                let cleaned = withoutCircles(onCanvas)
+                if cleaned != onCanvas {
+                    DispatchQueue.main.async {
+                        pad.whenIdle { if pad.lasso != nil, pad.paperDrawing == onCanvas { pad.setForLasso(cleaned) } }
+                    }
+                }
+                return
+            }
             // 已经拿掉的圈被 PencilKit 放回来了：不算，纸上也再拿掉
             let current = withoutCircles(onCanvas)
             /// 纸上换成去掉圈的笔迹（和交给 model 的是同一份，换完不会再算一次变化）
@@ -1926,6 +1985,8 @@ struct NotebookCanvas: UIViewRepresentable {
         /// 笔停下来了：刚写的这几笔去掉飞线、按笔的手感参数重新生成，一次换上去。
         /// 撤销照样一笔一笔地撤：PencilKit 记的“加了原来那一笔”拿掉，换成自己记的，每一步撤掉一笔
         private func tidy(_ pad: PadCanvasView) {
+            // 套索选着笔迹：画布上不是完整的笔迹，这时不整理（放下以后下一次再说）
+            guard pad.lasso == nil else { return }
             let items = untidy
             untidy = []
             let shown = pad.paperDrawing
@@ -2018,6 +2079,75 @@ struct NotebookCanvas: UIViewRepresentable {
         }
 
         /// 用代码换掉画布上的笔迹，PencilKit 不会记撤销，自己记：撤销回到写这一笔之前，重做再放回来
+        // MARK: 套索（见 InkLasso.swift）
+
+        /// 套索圈完一笔：等 PencilKit 忙完，选出圈里的笔迹
+        private func lassoed(_ stroke: PKStroke, on pad: PadCanvasView) {
+            let polygon = stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
+            DispatchQueue.main.async { [weak self, weak pad] in
+                pad?.whenIdle { [weak self, weak pad] in
+                    guard let self, let pad else { return }
+                    self.finishLasso(polygon, on: pad)
+                }
+            }
+        }
+
+        private func finishLasso(_ polygon: [CGPoint], on pad: PadCanvasView) {
+            let xs = polygon.map(\.x), ys = polygon.map(\.y)
+            let isTap = (xs.max() ?? 0) - (xs.min() ?? 0) < 12 && (ys.max() ?? 0) - (ys.min() ?? 0) < 12
+            let hadSelection = pad.lasso != nil
+            // 原来选着的先放下（画布下面马上换）
+            pad.lasso?.drop(restore: false)
+            InkPasteBubble.hide()
+            let chosen = isTap || model.tools.tool != .lasso ? [] : InkSelection.indices(in: model.drawing, inside: polygon)
+            guard let selection = InkSelection(pad: pad, model: model, coordinator: self, indices: chosen) else {
+                // 没圈到东西：只把圈的这一笔拿掉
+                pad.setForLasso(model.drawing)
+                // 点了一下空白处：剪贴板里有笔迹就问要不要粘贴（点一下是为了放下选框的不问）
+                if isTap, !hadSelection, model.tools.tool == .lasso, !InkClipboard.strokes.isEmpty,
+                   CACurrentMediaTime() - InkSelection.lastDropAt > 0.6, let spot = polygon.first {
+                    InkPasteBubble.show(at: spot, on: pad) { [weak self, weak pad] in
+                        guard let self, let pad else { return }
+                        self.lassoPaste(at: spot, on: pad)
+                    }
+                }
+                return
+            }
+            selection.install()
+        }
+
+        /// 剪贴板里的笔迹贴到这一点（纸的坐标），贴上来的直接选中，接着就能挪
+        private func lassoPaste(at spot: CGPoint, on pad: PadCanvasView) {
+            let source = InkClipboard.strokes
+            guard !source.isEmpty, pad.window != nil, model.tools.tool == .lasso else { return }
+            pad.whenIdle { [weak self, weak pad] in
+                guard let self, let pad else { return }
+                pad.lasso?.drop(ghost: false)
+                let box = InkSelection.union(source)
+                var move = CGSize(width: spot.x - box.midX, height: spot.y - box.midY)
+                let shift = InkSelection.shift(box.offsetBy(dx: move.width, dy: move.height), into: pad.paperArea)
+                move.width += shift.width
+                move.height += shift.height
+                let pasted = PKDrawing(strokes: source).transformed(using: CGAffineTransform(translationX: move.width, y: move.height)).strokes
+                let old = self.model.drawing
+                var new = old
+                new.strokes.append(contentsOf: pasted)
+                self.lassoChanged(pad, from: old, to: new)
+                InkSelection(pad: pad, model: self.model, coordinator: self,
+                             indices: Array(old.strokes.count..<new.strokes.count))?.install()
+            }
+        }
+
+        /// 套索改了笔迹（挪、缩放、改颜色、复制、删除、粘贴）：记到 model 里，记撤销。
+        /// 画布上的笔迹由套索自己管（选着的那几笔在浮层里），这里不动
+        func lassoChanged(_ pad: PadCanvasView, from old: PKDrawing, to new: PKDrawing) {
+            model.drawingChanged(new)
+            pad.undoManager?.registerUndo(withTarget: self) { [weak pad] coordinator in
+                guard let pad else { return }
+                coordinator.replace(pad, with: old, undoTo: new)
+            }
+        }
+
         private func replace(_ canvasView: PadCanvasView, with drawing: PKDrawing, undoTo previous: PKDrawing) {
             let undoManager = canvasView.undoManager
             // 换之前垫一张截图（先藏着）：PencilKit 重画好之前又落笔写下一笔时露出来，刚写的字也不会消失。

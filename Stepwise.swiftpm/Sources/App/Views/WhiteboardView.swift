@@ -113,6 +113,8 @@ struct BoardSelection: Equatable {
     let id = UUID()
     var strokes: [PKStroke]
     var bounds: CGRect
+    /// 要不要画虚线框。框选（套索）出来的自己有选框（见 InkLasso.swift），不再画一个
+    var showsFrame = true
 
     static func == (a: BoardSelection, b: BoardSelection) -> Bool { a.id == b.id }
 }
@@ -465,61 +467,6 @@ final class BoardPatternTile: UIView {
     }
 }
 
-/// 只看不拦的手势：记下一根手指（或笔）划过的路径，自己从不生效，不影响画布上别的手势
-final class TouchPathObserver: UIGestureRecognizer {
-    var accepts: (UITouch) -> Bool = { _ in true }
-    var onBegin: () -> Void = {}
-    var onEnd: ([CGPoint]) -> Void = { _ in }
-    private var points: [CGPoint] = []
-    private weak var tracked: UITouch?
-
-    override init(target: Any?, action: Selector?) {
-        super.init(target: target, action: action)
-        cancelsTouchesInView = false
-        delaysTouchesBegan = false
-        delaysTouchesEnded = false
-    }
-
-    // 画布自己的套索手势开始时，别的手势一般会被它挤掉：这个只看不拦，不让它挤掉，也不挤掉别人
-    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        // 第二根手指放上来（双指滚动、缩放）：不算框选
-        guard tracked == nil, touches.count == 1, let touch = touches.first, accepts(touch) else {
-            tracked = nil
-            points = []
-            state = .failed
-            return
-        }
-        tracked = touch
-        points = [touch.location(in: view)]
-        onBegin()
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let tracked, touches.contains(tracked) else { return }
-        points.append(contentsOf: (event.coalescedTouches(for: tracked) ?? [tracked]).map { $0.location(in: view) })
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let tracked, touches.contains(tracked) {
-            points.append(tracked.location(in: view))
-            onEnd(points)
-        }
-        state = .failed
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        state = .failed
-    }
-
-    override func reset() {
-        tracked = nil
-        points = []
-    }
-}
-
 /// 手指从窗口最左边向右划：只认手指（笔从最左边落下照样写字）。
 /// 不是从最左边落下的手指马上失败，不耽误滚动画布
 final class LeftEdgeSwipe: UIGestureRecognizer {
@@ -653,20 +600,8 @@ struct BoardCanvas: UIViewRepresentable {
         pencil.delegate = context.coordinator
         canvas.addInteraction(pencil)
         canvas.drawingGestureRecognizer.addTarget(context.coordinator, action: #selector(NotebookCanvas.Coordinator.drawingGesture(_:)))
-        // 框选（PencilKit 的套索）不走书写手势：另挂一个只看不拦的手势，记下圈的路径
-        let observer = TouchPathObserver(target: nil, action: nil)
-        observer.accepts = { [weak canvas, weak model] touch in
-            guard let canvas, let model, model.tools.tool == .lasso else { return false }
-            return canvas.drawingPolicy == .anyInput || touch.type == .pencil
-        }
-        observer.onBegin = { [weak coordinator = context.coordinator] in coordinator?.lassoBegan() }
-        observer.onEnd = { [weak coordinator = context.coordinator, weak canvas] points in
-            guard let canvas else { return }
-            let z = max(canvas.zoomScale, 0.01)
-            coordinator?.lassoEnded(points.map { CGPoint(x: $0.x / z, y: $0.y / z) })
-        }
-        observer.delegate = context.coordinator
-        canvas.addGestureRecognizer(observer)
+        // 白板往下写会自己加长：框选的笔迹可以往下挪
+        canvas.growsDown = true
 
         container.addSubview(pattern)
         container.addSubview(canvas)
@@ -691,10 +626,9 @@ struct BoardCanvas: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, state: state) }
 
-    /// 在笔记画布的基础上：滚动、缩放时挪纸和便签；框选时记下圈的路径，选出里面的笔迹
+    /// 在笔记画布的基础上：滚动、缩放时挪纸和便签
     final class Coordinator: NotebookCanvas.Coordinator, UIGestureRecognizerDelegate {
         let state: BoardState
-        private var previous: BoardSelection?
         var onEdgePull: (() -> Void)?
         weak var edgeGesture: LeftEdgeSwipe?
 
@@ -721,36 +655,6 @@ struct BoardCanvas: UIViewRepresentable {
         @objc func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             state.updateContentSize()
             state.syncViewport()
-        }
-
-        /// 记路径的手势和画布上所有手势同时进行
-        @objc func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                                     shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            gestureRecognizer is TouchPathObserver || other is TouchPathObserver
-        }
-
-        /// 开始框选：先收起原来的操作条（点在选中的笔迹上时再放回来）
-        func lassoBegan() {
-            previous = state.selection
-            if state.selection != nil { state.selection = nil }
-        }
-
-        /// 框选画完（画布坐标）：选出圈里的笔迹
-        func lassoEnded(_ points: [CGPoint]) {
-            guard let last = points.last else { return }
-            let xs = points.map(\.x), ys = points.map(\.y)
-            let span = max((xs.max() ?? 0) - (xs.min() ?? 0), (ys.max() ?? 0) - (ys.min() ?? 0))
-            // 只是点了一下（点选中的笔迹弹出菜单）：还是原来选的那些
-            if span < 12 {
-                if let previous, previous.bounds.insetBy(dx: -20, dy: -20).contains(last) { state.selection = previous }
-                return
-            }
-            // 拖动选中的笔迹：笔迹变了，操作条在 drawingChanged 里收起
-            if let previous, previous.bounds.insetBy(dx: -10, dy: -10).contains(points[0]) {
-                state.selection = previous
-                return
-            }
-            state.select(polygon: points)
         }
     }
 }
@@ -811,6 +715,15 @@ struct WhiteboardView: View {
                 let boardState = state
                 model.onCircleStroke = { [weak boardState] stroke in boardState?.select(circle: stroke) }
                 model.onDrawingChanged = { [weak boardState] in boardState?.drawingChanged() }
+                // 框选（套索）选中的笔迹：旁边出“检查”的操作条；挪过、放大缩小以后跟着换
+                model.onLassoSelection = { [weak boardState] picked in
+                    guard let boardState else { return }
+                    if let picked {
+                        boardState.selection = BoardSelection(strokes: picked.strokes, bounds: picked.bounds, showsFrame: false)
+                    } else if boardState.selection != nil {
+                        boardState.selection = nil
+                    }
+                }
                 state.notesBottom = Self.notesBottom(board)
                 // 回到上次看到的地方
                 state.pendingRestore = ReadingPosition.load(boardID)
@@ -897,15 +810,18 @@ private struct BoardOverlay: View {
             }
             if let selection = state.selection {
                 let rect = viewport.screen(selection.bounds).insetBy(dx: -8, dy: -8)
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(Ink.blue.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                    .frame(width: rect.width, height: rect.height)
-                    .offset(x: rect.minX, y: rect.minY)
-                    .allowsHitTesting(false)
+                if selection.showsFrame {
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Ink.blue.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                        .frame(width: rect.width, height: rect.height)
+                        .offset(x: rect.minX, y: rect.minY)
+                        .allowsHitTesting(false)
+                }
                 BoardActionBar(busy: store.boardJobs[boardID] != nil) { question in
                     send(selection, question: question)
                 } cancel: {
                     state.selection = nil
+                    state.model?.tools.selection?.drop()
                 }
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
@@ -966,6 +882,8 @@ private struct BoardOverlay: View {
         store.askBoard(boardID, region: selection.bounds, lines: export.lines, image: export.image, question: question,
                        stickyHeights: state.stickyHeights)
         state.selection = nil
+        // 发出去了：框选的选框也放下
+        state.model?.tools.selection?.drop()
     }
 }
 

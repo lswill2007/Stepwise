@@ -22,6 +22,10 @@ final class NotebookInk: ObservableObject {
     /// 存改过的笔迹。退到后台时 wait 为 true：等都写好再返回（之后可能被系统结束）；
     /// 离开页面、拉下控制中心时不用等：之后的读、写都排在同一条队列上，顺序不会乱，主线程不用卡着等编码写盘
     func saveAll(wait: Bool) {
+        #if os(iOS)
+        // 离开页面、退到后台：套索选着的笔迹放下（选框是浮在窗口上的，不跟着页面走）
+        tools.selection?.drop(ghost: false)
+        #endif
         models.values.forEach { $0.saveIfChanged() }
         if wait { DrawingStore.flush() }
     }
