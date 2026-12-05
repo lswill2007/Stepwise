@@ -43,15 +43,29 @@ struct PDFNoteFile: Sendable {
         guard !pages.isEmpty, pages.count == doc.pageCount else { throw LLMError(message: L("无法打开这个 PDF")) }
         return PDFNoteFile(name: name, data: data, pages: pages)
     }
+
+    /// 只留下这几页（从 0 数起）另存一份。在后台调用
+    func keeping(_ indices: [Int]) throws -> PDFNoteFile {
+        guard let doc = PDFDocument(data: data) else { throw LLMError(message: L("无法打开这个 PDF")) }
+        let keep = Set(indices)
+        // 从后往前去掉：前面的页号不变
+        for i in stride(from: doc.pageCount - 1, through: 0, by: -1) where !keep.contains(i) {
+            doc.removePage(at: i)
+        }
+        guard doc.pageCount > 0, let trimmed = doc.dataRepresentation() else { throw LLMError(message: L("无法打开这个 PDF")) }
+        return try Self.read(data: trimmed, name: name)
+    }
 }
 
 extension AppStore {
     /// 把一份 PDF 原样导入成一篇笔记：每页上可以手写，没有 AI 的功能。返回新笔记的 id
     @discardableResult
-    func importPDFNote(_ file: PDFNoteFile, folderID: UUID?) throws -> UUID {
+    func importPDFNote(_ file: PDFNoteFile, folderID: UUID?, title: String = "") throws -> UUID {
         let stored = PDFStore.newName()
         try PDFStore.save(file.data, name: stored)
-        let title = (file.name as NSString).deletingPathExtension
+        // 没填名称就用文件名
+        var title = title
+        if title.isEmpty { title = (file.name as NSString).deletingPathExtension }
         let docID = createNote(title: title.isEmpty ? file.name : title, sourceName: file.name)
         mutateNote(docID) {
             $0.pdf = NotePDF(file: stored, pages: file.pages)

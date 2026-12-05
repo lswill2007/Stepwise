@@ -54,6 +54,8 @@ struct RootView: View {
     @State private var showPDFImport = false
     /// 正在读选好的 PDF
     @State private var readingPDF = false
+    /// 读好了、在导入页面上等着确认的 PDF
+    @State private var pdfDraft: PDFImportDraft?
     @State private var showSettings = false
     /// 第一次打开：请用户选“我的 iPad”，数据存在那里的 Stepwise Files
     @State private var showFolderPrompt = false
@@ -115,14 +117,15 @@ struct RootView: View {
         }
     }
 
-    /// 选好的 PDF 直接当一篇笔记：读文件、数每一页的大小在后台做（iCloud 里的文件要先下载，页数多的要一会儿），读好了建笔记并打开
+    /// 选好的 PDF 直接当一篇笔记：读文件、数每一页的大小在后台做（iCloud 里的文件要先下载，页数多的要一会儿），
+    /// 读好了打开导入页面（改名称、选位置、选页），在那里点“导入”才建笔记
     private func importPDF(_ url: URL) {
         let folderID = store.takeImportFolder()
         readingPDF = true
         Task {
             do {
                 let file = try await Task.detached(priority: .userInitiated) { try PDFNoteFile.read(url) }.value
-                try store.importPDFNote(file, folderID: folderID)
+                pdfDraft = PDFImportDraft(file: file, folderID: folderID)
             } catch {
                 store.errorMessage = error.localizedDescription
             }
@@ -510,10 +513,13 @@ struct RootView: View {
         }
         .overlay {
             if readingPDF {
-                ProgressView("正在导入 PDF…")
+                ProgressView("正在读取 PDF…")
                     .padding(18)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
+        }
+        .sheet(item: $pdfDraft) { draft in
+            PDFImportView(draft: draft)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()

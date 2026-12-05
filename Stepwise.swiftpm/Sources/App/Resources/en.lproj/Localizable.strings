@@ -874,7 +874,6 @@
 "在这里写字（中文、英文、数字都行），停笔后自动变成文字" = "Write here (Chinese, English or numbers); it turns into text when you stop";
 "没认出来：接着写清楚一点，或者点右上角清掉重写" = "Couldn't read that: keep writing more clearly, or tap the corner button to clear and rewrite";
 "导入 PDF 做笔记" = "Import PDF as Note";
-"正在导入 PDF…" = "Importing PDF…";
 "这个 PDF 加了密码，请先去掉密码再导入。" = "This PDF is password-protected. Remove the password, then import it.";
 "找不到“%@”的 PDF 原文件，没能导出。" = "The original PDF of “%@” is missing, so it couldn't be exported.";
 "正在导出 PDF 的页面和笔迹…" = "Exporting PDF pages and handwriting…";
@@ -900,3 +899,14 @@
 "示意图：AI 按题干画的，不是原题的图，以题干文字为准" = "Sketch drawn by AI from the question text, not the original figure. Go by the text.";
 "去掉图" = "Remove Figure";
 "去掉这道题的示意图？去掉后找不回来。" = "Remove this question's sketch? It can't be brought back.";
+"位置" = "Location";
+"笔记名称" = "Note name";
+"导入 PDF" = "Import PDF";
+"页面" = "Pages";
+"已选 %lld / %lld 页" = "%1$lld of %2$lld pages selected";
+"页码范围" = "Page range";
+"例如 1-5, 8" = "e.g. 1-5, 8";
+"页码范围要写成“1-5, 8”这样，最大到第 %lld 页。" = "Write the range like “1-5, 8”. The last page is %lld.";
+"至少选一页。" = "Select at least one page.";
+"点下面的页面可以选上或去掉。没选的页不会导入。" = "Tap a page below to include or leave it out. Pages you leave out aren't imported.";
+"正在读取 PDF…" = "Reading PDF…";
