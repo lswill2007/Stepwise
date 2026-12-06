@@ -102,9 +102,12 @@ final class PadCanvasView: PKCanvasView {
 
     /// 正在用“圈出来问”：PencilKit 的笔画不了虚线，这时笔的墨水是透明的（见 InkTools.pkTool），
     /// 由这里沿着笔尖画一条深蓝色虚线；抬笔就拿掉（圈的这一笔本来就不留在纸上）
-    var drawsAskOutline = false {
-        didSet { if !drawsAskOutline { askPath = nil; askOutline.path = nil } }
+    /// rect：虚线画成矩形（套索的矩形框选），从落笔的地方到笔尖拉一个框
+    enum AskOutline: UInt8 { case none, free, rect }
+    var askOutlineKind = AskOutline.none {
+        didSet { if askOutlineKind == .none { askPath = nil; askOutline.path = nil } }
     }
+    var drawsAskOutline: Bool { askOutlineKind != .none }
     private var askPath: UIBezierPath?
     /// 落笔的位置：书写手势挪了一小段才开始，虚线从落笔的地方画起
     private var askStart: CGPoint?
@@ -126,15 +129,21 @@ final class PadCanvasView: PKCanvasView {
         switch gesture.state {
         case .began:
             let path = UIBezierPath()
+            // 落笔的位置留到这一笔画完：矩形框选要从它拉框
+            if askStart == nil { askStart = point }
             path.move(to: askStart ?? point)
             path.addLine(to: point)
-            askStart = nil
             askPath = path
             askOutline.strokeColor = UIColor(Ink.blue).resolvedColor(with: traitCollection).cgColor
         case .changed:
             askPath?.addLine(to: point)
         default:
             askPath = nil
+            askStart = nil
+        }
+        if askOutlineKind == .rect, askPath != nil, let origin = askStart {
+            askPath = UIBezierPath(rect: CGRect(x: min(origin.x, point.x), y: min(origin.y, point.y),
+                                                width: abs(point.x - origin.x), height: abs(point.y - origin.y)))
         }
         // 不要隐式动画：虚线要紧跟着笔尖
         CATransaction.begin()
@@ -911,6 +920,11 @@ final class InkTools: ObservableObject {
         // 换了别的工具：套索选中的笔迹放下
         didSet { if tool != .lasso { selection?.drop(); InkPasteBubble.hide() } }
     }
+    /// 套索怎么选：free 用笔圈一圈，rect 拉一个矩形框
+    enum LassoShape: String { case free, rect }
+    @Published var lassoShape: LassoShape {
+        didSet { UserDefaults.standard.set(lassoShape.rawValue, forKey: "inkLassoShape") }
+    }
     /// 套索现在选中的笔迹（整本只有一处）
     weak var selection: InkSelection?
     @Published var eraserKind: EraserKind {
@@ -1009,6 +1023,7 @@ final class InkTools: ObservableObject {
         eraserKind = EraserKind(rawValue: UserDefaults.standard.string(forKey: "handwritingEraserKind") ?? "") ?? .area
         allowFinger = UserDefaults.standard.bool(forKey: "handwritingAllowFinger")
         let d = UserDefaults.standard
+        lassoShape = LassoShape(rawValue: d.string(forKey: "inkLassoShape") ?? "") ?? .free
         penSlotColors = [d.string(forKey: "inkPenColor") ?? Self.penColors[0],
                          d.string(forKey: "inkPen2Color") ?? Self.penColors[1]]
         penSlot = min(max(d.integer(forKey: "inkPenSlot"), 0), 1)
@@ -1025,7 +1040,7 @@ final class InkTools: ObservableObject {
     }
 
     /// 应用到画布上的工具；key 变了才重新设置
-    var styleKey: String { "\(tool)-\(eraserKind)-\(allowFinger)-\(penColor)-\(penWidth)-\(markerColor)-\(markerWidth)-\(markerOpacity)-\(penKind)-\(eraserWidth)" }
+    var styleKey: String { "\(tool)-\(eraserKind)-\(allowFinger)-\(penColor)-\(penWidth)-\(markerColor)-\(markerWidth)-\(markerOpacity)-\(penKind)-\(eraserWidth)-\(lassoShape)" }
 
     func pkTool() -> PKTool {
         switch tool {
@@ -1372,7 +1387,11 @@ final class HandwritingModel: ObservableObject {
         guard let canvas, key != appliedTools else { return }
         appliedTools = key
         canvas.tool = tools.pkTool()
-        canvas.drawsAskOutline = tools.tool == .ask || tools.tool == .lasso
+        switch tools.tool {
+        case .ask: canvas.askOutlineKind = .free
+        case .lasso: canvas.askOutlineKind = tools.lassoShape == .rect ? .rect : .free
+        default: canvas.askOutlineKind = .none
+        }
         var fingerWrites = tools.allowFinger && !pencilOnly
         #if targetEnvironment(simulator)
         // 模拟器里没有笔：测试整页涂鸦（只认笔）时让手指也能写
@@ -2083,7 +2102,11 @@ struct NotebookCanvas: UIViewRepresentable {
 
         /// 套索圈完一笔：等 PencilKit 忙完，选出圈里的笔迹
         private func lassoed(_ stroke: PKStroke, on pad: PadCanvasView) {
-            let polygon = stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
+            var polygon = stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
+            // 矩形框选：落笔和抬笔两个点拉出来的框
+            if model.tools.lassoShape == .rect, let a = polygon.first, let b = polygon.last {
+                polygon = [a, CGPoint(x: b.x, y: a.y), b, CGPoint(x: a.x, y: b.y)]
+            }
             DispatchQueue.main.async { [weak self, weak pad] in
                 pad?.whenIdle { [weak self, weak pad] in
                     guard let self, let pad else { return }
@@ -2659,10 +2682,6 @@ struct InkPalette: View {
             if tools.optionsShown { tools.optionsShown = false }
             if !alwaysOpen { shrunk = true }
         }
-        // 换工具时，参数面板跟着换；选了没有参数的工具就收起来
-        .onChange(of: tools.tool) {
-            if tools.tool == .lasso { tools.optionsShown = false }
-        }
         // 换到别的页面，面板不跟过去
         .onDisappear { tools.optionsShown = false }
     }
@@ -2700,7 +2719,7 @@ struct InkPalette: View {
     private func expand(options: Bool) {
         collapsed = false
         shrunk = false
-        tools.optionsShown = options && tools.tool != .lasso
+        tools.optionsShown = options
     }
 
     private func compactPen(_ slot: Int) -> some View {
@@ -2717,7 +2736,7 @@ struct InkPalette: View {
     private func compactTool(_ tool: InkTools.Tool, title: String, selected: Bool,
                              color: String?, choose: @escaping () -> Void) -> some View {
         Button {
-            if selected && tool != .lasso { expand(options: true) } else { choose() }
+            if selected { expand(options: true) } else { choose() }
         } label: {
             ZStack(alignment: .bottomTrailing) {
                 Image(systemName: icon(tool)).font(.title3)
@@ -2782,7 +2801,7 @@ struct InkPalette: View {
         case .pen: return "pencil.tip"
         case .marker: return "highlighter"
         case .eraser: return tools.eraserKind == .stroke ? "eraser.line.dashed" : "eraser"
-        case .lasso: return "lasso"
+        case .lasso: return tools.lassoShape == .rect ? "rectangle.dashed" : "lasso"
         case .ask: return "questionmark.bubble"
         }
     }
@@ -2807,7 +2826,7 @@ struct InkPalette: View {
                             color: String?, choose: @escaping () -> Void) -> some View {
         Button {
             // 再点一次已选中的工具：展开或收起它的参数
-            if selected && tool != .lasso {
+            if selected {
                 tools.optionsShown.toggle()
             } else {
                 choose()
@@ -2880,7 +2899,14 @@ private struct InkOptionsPanel: View {
                 Text("用笔圈住想问的地方，圈的这一笔不会留下，圈完弹出输入框。")
                     .font(.callout).foregroundStyle(.secondary)
             case .lasso:
-                EmptyView()
+                Picker("选择方式", selection: $tools.lassoShape) {
+                    Label("自由圈选", systemImage: "lasso").tag(InkTools.LassoShape.free)
+                    Label("矩形框选", systemImage: "rectangle.dashed").tag(InkTools.LassoShape.rect)
+                }
+                .pickerStyle(.segmented)
+                Text(tools.lassoShape == .rect ? L("用笔斜着拉一个框，框住的笔迹可以挪动、缩放、旋转、改颜色、复制、删除。")
+                                               : L("用笔圈一圈，圈住的笔迹可以挪动、缩放、旋转、改颜色、复制、删除。"))
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Divider()
             Toggle(isOn: $tools.allowFinger) {

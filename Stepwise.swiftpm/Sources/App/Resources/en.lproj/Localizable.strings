@@ -917,3 +917,8 @@
 "复制" = "Duplicate";
 "旋转" = "Rotate";
 "选中的笔迹" = "Selected ink";
+"选择方式" = "Selection";
+"自由圈选" = "Freeform";
+"矩形框选" = "Rectangle";
+"用笔斜着拉一个框，框住的笔迹可以挪动、缩放、旋转、改颜色、复制、删除。" = "Drag a box with the pencil. Strokes inside can be moved, resized, rotated, recolored, duplicated, or deleted.";
+"用笔圈一圈，圈住的笔迹可以挪动、缩放、旋转、改颜色、复制、删除。" = "Draw a loop with the pencil. Strokes inside can be moved, resized, rotated, recolored, duplicated, or deleted.";
