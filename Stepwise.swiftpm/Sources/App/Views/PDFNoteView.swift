@@ -26,6 +26,14 @@ struct PDFNoteView: View {
     @State private var zoomer = PDFZoomController()
     /// 现在排出来的是哪几页（屏幕上看得见的，加上上下各一屏）。其余的页只占位置
     @State private var shown: Range<Int> = 0..<3
+    /// 正在捏。捏着缩小时，排好的页面是整个被缩小的：屏幕上露出来的页比平时多得多，都还是原来（放大着）的大小。
+    /// 这时再把露出来的页一页页排出来、把放大后的清晰小块全画出来，内存一下涨几百 MB 到上 GB，真机上 App 直接被系统结束。
+    /// 所以捏的时候排出来的还是原来那几页（shown 不动），多露出来的页只画一张白纸（exposed），松手再按新的大小排
+    @State private var pinching = false
+    /// 捏着缩小时屏幕上露出来的页
+    @State private var exposed: Range<Int> = 0..<0
+    /// 这一次捏已经缩小过：放大后的清晰小块先拿掉（下面垫着的整页图还在），松手再按新的大小画
+    @State private var tilesOff = false
     @Environment(\.scenePhase) private var scenePhase
 
     static let zoomRange: ClosedRange<CGFloat> = 0.5...5
@@ -64,11 +72,18 @@ struct PDFNoteView: View {
                     if !range.isEmpty { Color.clear.frame(height: max(layout.total - layout.tops[range.upperBound - 1] - layout.heights[range.upperBound - 1] - layout.gap, 0)) }
                 }
                 .frame(width: max(columnWidth(zoom), 0), height: layout.total, alignment: .top)
+                .background(alignment: .top) { exposedPages(layout, besides: range, count: pdf.pages.count) }
                 // 滚到哪了：看得见的这一段里有哪几页
                 .onGeometryChange(for: Range<Int>.self) { proxy in
                     guard let bounds = proxy.bounds(of: .scrollView), bounds.height > 0 else { return range }
                     return layout.pages(from: bounds.minY - bounds.height, to: bounds.maxY + bounds.height)
-                } action: { shown = $0 }
+                } action: { pages in
+                    if pinching {
+                        if exposed != pages { exposed = pages }
+                    } else {
+                        shown = pages
+                    }
+                }
                 .frame(width: contentWidth(zoom))
                 .scaleEffect(pinch, anchor: pinchAnchor)
                 .background { PDFZoomFinder(controller: zoomer).allowsHitTesting(false) }
@@ -84,7 +99,12 @@ struct PDFNoteView: View {
                 store.noteJump = nil
             }
             // 页面变宽变窄（转屏、收起拉出左栏、分屏）：每一页跟着变大变小，顶上看着的那一页还在顶上
-            .onChange(of: width) { old, new in keepPage(pdf: pdf, from: old, to: new) }
+            .onChange(of: width) { old, new in
+                // 页面变宽了，同样的倍数下一页更大：超过上限就收回来（见 maxZoom）
+                let limit = maxZoom(pdf)
+                if zoom > limit { zoom = limit }
+                keepPage(pdf: pdf, from: old, to: new)
+            }
             // 量的是外面给的宽度，不是里面内容的宽度（见 NoteDocView）
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background(Ink.paper)
@@ -145,11 +165,14 @@ struct PDFNoteView: View {
             }
             .onAppear {
                 zoomer.onBegan = { point, size in
+                    pinching = true
+                    exposed = shown
                     pinchAnchor = UnitPoint(x: point.x / max(size.width, 1), y: point.y / max(size.height, 1))
                 }
                 zoomer.onChanged = { scale in
-                    let target = min(max(zoom * scale, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+                    let target = min(max(zoom * scale, Self.zoomRange.lowerBound), maxZoom(pdf))
                     pinch = target / zoom
+                    if pinch < 0.97, !tilesOff { tilesOff = true }
                 }
                 zoomer.onEnded = { point, viewport in
                     var target = zoom * pinch
@@ -220,7 +243,12 @@ struct PDFNoteView: View {
         let oldLeft = (contentWidth(old) - columnWidth(old)) / 2
         let newLeft = (contentWidth(target) - columnWidth(target)) / 2
         let offset = CGPoint(x: newLeft + (point.x - oldLeft) * ratio - viewport.x, y: point.y * ratio - viewport.y)
-        guard let pdf = store.note(noteID)?.pdf else { return }
+        guard let pdf = store.note(noteID)?.pdf else {
+            pinching = false
+            tilesOff = false
+            pinch = 1
+            return
+        }
         let layout = pageLayout(pdf, zoom: target)
         let height = zoomer.viewportHeight
         var transaction = Transaction()
@@ -228,6 +256,9 @@ struct PDFNoteView: View {
         withTransaction(transaction) {
             zoom = target
             pinch = 1
+            pinching = false
+            tilesOff = false
+            exposed = 0..<0
             // 新位置上的几页跟着这一次一起排出来，不等滚过去以后再补
             shown = layout.pages(from: offset.y - height, to: offset.y + height * 2)
         }
@@ -243,6 +274,36 @@ struct PDFNoteView: View {
         commitZoom(target, around: point, at: viewport)
     }
 
+    /// 这篇最多放大到多少。
+    ///
+    /// 每一页的画布和这一页在屏幕上一样大：放大到 5 倍，一页的画布有四千多点宽、六千多点高（上亿像素）。
+    /// PencilKit 重画、换缩放时会按整块画布的大小要贴图，一张就是几百 MB，超过显卡一张贴图的上限时直接出错 —— App 被系统结束
+    /// （模拟器上限 8192 像素，放到 5 倍必崩）。画布外面再套一层拉伸也不行：PencilKit 会照着屏幕上的大小再放大一遍，笔迹就错位。
+    /// 所以按最高的一页算：一页最高放大到 3600 点，再大就不让放了（A4 的页在 13 寸上大约 2.8 倍，小屏上 3.5 倍）
+    private func maxZoom(_ pdf: NotePDF) -> CGFloat {
+        let tallest = pdf.pages.map { baseColumn * CGFloat($0.height) / max(CGFloat($0.width), 1) }.max() ?? 0
+        guard tallest > 1 else { return Self.zoomRange.upperBound }
+        return min(Self.zoomRange.upperBound, max(1.5, 3600 / tallest))
+    }
+
+    /// 捏着缩小时多露出来的页：只画一张白纸占着位置（不读 PDF、不放画布）。最多画 80 页
+    @ViewBuilder
+    private func exposedPages(_ layout: PDFPageLayout, besides range: Range<Int>, count: Int) -> some View {
+        if pinching, pinch < 1 {
+            let extra = exposed.clamped(to: 0..<count).filter { !range.contains($0) }.prefix(80)
+            ZStack(alignment: .top) {
+                ForEach(Array(extra), id: \.self) { index in
+                    Rectangle().fill(Color.white)
+                        .overlay(Rectangle().stroke(Color.secondary.opacity(0.25), lineWidth: 0.5))
+                        .frame(height: layout.heights[index])
+                        .offset(y: layout.tops[index])
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(false)
+        }
+    }
+
     private func pageView(_ page: NotePDF.Page, index: Int, count: Int, file: String) -> some View {
         let column = columnWidth(zoom)
         let size = CGSize(width: column, height: column * page.height / max(page.width, 1))
@@ -250,7 +311,7 @@ struct PDFNoteView: View {
             // 没放大时的整页图（清楚）；放大以后它被拉大垫在下面，上面一小块一小块按现在的大小重画
             PDFPageImage(source: source, file: file, index: index, size: size, renderWidth: baseColumn)
             #if os(iOS)
-            if zoom > 1.01, let tiles {
+            if zoom > 1.01, !tilesOff, let tiles {
                 PDFTiledPage(document: tiles, index: index)
                     .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)

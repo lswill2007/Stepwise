@@ -363,8 +363,13 @@ final class BoardPatternView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// 画出来的那一块比看得见的大出这么多
+    static let margin: CGFloat = 96
+
     /// 点（格子）的间距：缩得很小时点太密，隔一个画一个
     var step: CGFloat {
+        // 缩放不是正常的数（0、负数、NaN）时下面的循环停不下来
+        guard zoom.isFinite, zoom > 0.001 else { return PaperStyle.spacing }
         var step = PaperStyle.spacing * zoom
         while step < 14 { step *= 2 }
         return step
@@ -395,8 +400,10 @@ final class BoardPatternView: UIView {
     }
 
     private func layoutTile() {
-        let s = step
-        let size = CGSize(width: bounds.width + s, height: bounds.height + s)
+        // 多出来的一圈按最大的间距留（放到最大 3 倍时一格 84），大小不跟着缩放变。
+        // 以前多出一格，缩放时每一帧这一块的大小都不一样，每一帧都要另开一张整屏的位图
+        let margin = max(Self.margin, (step / 32).rounded(.up) * 32)
+        let size = CGSize(width: bounds.width + margin, height: bounds.height + margin)
         if tile.bounds.size != size {
             tile.bounds = CGRect(origin: .zero, size: size)
             tile.center = CGPoint(x: size.width / 2, y: size.height / 2)
