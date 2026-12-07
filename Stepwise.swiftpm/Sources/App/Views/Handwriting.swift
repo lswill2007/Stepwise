@@ -2845,7 +2845,7 @@ struct InkPalette: View {
                 .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(InkPressStyle())
         .accessibilityLabel(label)
     }
 
@@ -2945,6 +2945,18 @@ struct InkPalette: View {
             Image(systemName: name).font(.title3).frame(width: 44, height: 44)
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// 收起的小工具条上的图标按钮（撤销、重做……）：按下去有底色、图标变深缩一点，知道点到了
+private struct InkPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.isPressed ? Color.accentColor : Color.secondary)
+            .background(configuration.isPressed ? Color.accentColor.opacity(0.16) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10))
+            .scaleEffect(configuration.isPressed ? 0.88 : 1)
+            .animation(.easeOut(duration: configuration.isPressed ? 0.05 : 0.2), value: configuration.isPressed)
     }
 }
 
