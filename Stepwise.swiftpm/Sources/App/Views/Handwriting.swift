@@ -452,9 +452,23 @@ final class PadCanvasView: PKCanvasView {
     /// 笔停下来了：没在写、刚写的一笔已经放进笔迹，抬笔有一会儿了，笔也没悬在纸上（悬着就是马上要写）
     var isSettled: Bool {
         guard !isStroking, !awaitingCommit else { return false }
+        // 正在缩放（或刚缩放完）不算停下来：见 isZoomingNow
+        if isZoomingNow { lastZoomAt = CACurrentMediaTime(); return false }
+        guard CACurrentMediaTime() - lastZoomAt >= 0.35 else { return false }
         let since = CACurrentMediaTime() - lastLift
         return since >= settleDelay && (!isHovering || since >= max(settleDelay, Self.hoverSettleDelay))
     }
+
+    /// 画布正在被双指放大缩小（自己在缩放、缩过头正弹回来，或者整页被捏着缩放）。
+    /// 这时不能动 PencilKit 的撤销记录：写完一笔马上捏着缩放，笔停下半秒后“整理笔迹”要撤掉 PencilKit 记的那一步，
+    /// 它在缩放中重排贴图时访问了空指针，真机上直接闪退（-[PKTiledView performUndo:] →
+    /// updateTilesForVisibleRectOffscreenOverrideAdditionalStrokes:withCallback:，白板缩放时“unknown crash”）。模拟器里不崩
+    var isZoomingNow: Bool {
+        if isZooming || isZoomBouncing || pinchSnapshot != nil { return true }
+        if let state = pinchGestureRecognizer?.state, state == .began || state == .changed { return true }
+        return false
+    }
+    private var lastZoomAt: CFTimeInterval = 0
 
     /// 等笔停下来再做（换整理过的笔迹）
     func whenSettled(_ work: @escaping () -> Void) {
@@ -1205,6 +1219,8 @@ final class InkTools: ObservableObject {
         // 套索选着笔迹：先放下（画布换回完整的笔迹），再撤销
         selection?.drop(ghost: false)
         guard let canvas = active?.canvas, let manager = canvas.undoManager else { return }
+        // 正在缩放时撤销 PencilKit 的一步会闪退（见 PadCanvasView.isZoomingNow）：这一下不做
+        guard !canvas.isZoomingNow else { return }
         for _ in 0..<8 {
             guard undo ? manager.canUndo : manager.canRedo else { return }
             let name = undo ? manager.undoActionName : manager.redoActionName
