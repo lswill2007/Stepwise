@@ -224,6 +224,88 @@ final class PadCanvasView: PKCanvasView {
         target.addGestureRecognizer(touchWatcher)
     }
 
+    // MARK: 换上的笔迹没画出来就补画
+
+    // 用代码换上笔迹以后 PencilKit 要过一会儿才画出来。这中间再换一次笔迹（“清空再放回”逼它重画也算）、
+    // 或者系统的外观特征变了（刚启动、弹出收起面板时会连着来几次），它有时把画到一半的丢掉，之后也不补画：
+    // 纸上是空的，接着写的字也看不见，笔迹其实都在（重开 App 有时又好了）。什么时候会丢说不准，
+    // 所以换完笔迹、等它该画完了，直接看画布上有没有画出东西，没有就再逼它重画一遍。
+    // 模拟器里反复重启 App 试：不处理时十几次里有一半多不显示
+
+    private var renderCheck: DispatchWorkItem?
+    /// 连着补画了几次（还画不出来就不再试，免得没完没了）
+    private var renderRetries = 0
+    private var lastRetryAt: CFTimeInterval = 0
+
+    override var drawing: PKDrawing {
+        didSet { checkRenderedSoon() }
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        checkRenderedSoon()
+    }
+
+    private func checkRenderedSoon() {
+        renderCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.checkRendered() }
+        renderCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    private func checkRendered() {
+        guard let window, !isHidden, alpha > 0, pendingDrawing == nil, bounds.width > 1, bounds.height > 1 else { return }
+        // 正在写：等这一笔写完再看
+        guard !isStroking else { checkRenderedSoon(); return }
+        // 屏幕上该看得见笔迹的那一块（画布自己的坐标）
+        let zoom = max(zoomScale, 0.01)
+        var inked = CGRect.null
+        for stroke in drawing.strokes where stroke.ink.color.cgColor.alpha > 0.05 {
+            inked = inked.union(stroke.renderBounds)
+        }
+        guard !inked.isNull else { return }
+        // 笔迹的坐标 → 画布自己的坐标（bounds 的原点就是滚到的位置）
+        let shown = CGRect(x: inked.minX * zoom, y: inked.minY * zoom, width: inked.width * zoom, height: inked.height * zoom)
+        let onScreen = convert(window.bounds, from: nil)
+        let region = shown.intersection(bounds).intersection(onScreen).integral
+        guard !region.isNull, region.width >= 2, region.height >= 2 else { return }
+        if CACurrentMediaTime() - lastRetryAt > 5 { renderRetries = 0 }
+        guard !hasPixels(in: region) else { renderRetries = 0; return }
+        guard renderRetries < 4 else { return }
+        renderRetries += 1
+        lastRetryAt = CACurrentMediaTime()
+        refreshRendering()
+    }
+
+    /// 画布上这一块现在有没有画出东西
+    private func hasPixels(in region: CGRect) -> Bool {
+        // 大的画布缩小了看，够判断有没有就行
+        let scale = min(1, 400 / max(region.width, region.height))
+        let size = CGSize(width: max(1, (region.width * scale).rounded()), height: max(1, (region.height * scale).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            context.cgContext.scaleBy(x: scale, y: scale)
+            context.cgContext.translateBy(x: -region.minX, y: -region.minY)
+            drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        guard let cg = image.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return true }
+        let step = max(1, cg.bitsPerPixel / 8)
+        guard step >= 4 else { return true }
+        // 透明度在每个像素的哪一个字节
+        let alphaAt: Int
+        switch cg.alphaInfo {
+        case .premultipliedFirst, .first, .noneSkipFirst: alphaAt = cg.byteOrderInfo == .order32Little ? 3 : 0
+        default: alphaAt = cg.byteOrderInfo == .order32Little ? 0 : 3
+        }
+        for row in 0..<cg.height {
+            let base = row * cg.bytesPerRow
+            for column in 0..<cg.width where bytes[base + column * step + alphaAt] > 30 { return true }
+        }
+        return false
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         syncTouchWatcher()
