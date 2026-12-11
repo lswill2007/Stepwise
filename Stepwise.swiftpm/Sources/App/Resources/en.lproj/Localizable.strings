@@ -61,14 +61,12 @@
 "允许手指书写" = "Allow Finger Drawing";
 "手指防误触" = "Palm Rejection";
 "笔靠近屏幕、正在写、刚抬起时，手掌和手指碰到屏幕不算" = "While the Pencil is near the screen, writing, or just lifted, palm and finger touches are ignored";
-"压力灵敏度" = "Pressure Sensitivity";
 "圆珠笔" = "Ballpoint";
 "圈出来问" = "Ask";
 "大小" = "Size";
 "局部擦除" = "Partial";
 "展开工具栏" = "Show Toolbar";
 "恢复默认" = "Reset";
-"扁平的笔尖斜着写：横细竖粗，像钢笔、书法笔。稳定性越高，手抖时线条越顺。" = "A flat nib writing at an angle gives thin horizontals and thick verticals, like a fountain or calligraphy pen. Higher stability smooths out shaky lines.";
 "撤销" = "Undo";
 "收起工具栏" = "Hide Toolbar";
 "整笔擦除" = "Whole Stroke";
@@ -77,12 +75,10 @@
 "橡皮擦类型" = "Eraser Type";
 "正在用橡皮擦 · 松开笔身侧边恢复书写" = "Erasing · release the side of the pencil to keep writing";
 "用笔圈住想问的地方，圈的这一笔不会留下，圈完弹出输入框。" = "Circle the part you want to ask about. The circle won't stay on the page, and a question box appears.";
-"画笔稳定性" = "Stroke Stability";
 "笔 1" = "Pen 1";
 "笔 2" = "Pen 2";
 "笔" = "Pen";
 "笔型" = "Pen Type";
-"笔尖扁平度" = "Nib Flatness";
 "笔尖粗细" = "Nib Width";
 "签字笔" = "Felt Tip";
 "粗细" = "Width";
@@ -92,6 +88,9 @@
 "调节" = "Adjust";
 "重做" = "Redo";
 "钢笔" = "Fountain Pen";
+"钢笔：粗细跟着运笔的方向和轻重变化，写的时候就是最后的样子。" = "Fountain pen: line width follows the direction and pressure of your stroke, and what you see as you write is final.";
+"圆珠笔：粗细均匀。" = "Ballpoint: even line width.";
+"签字笔：按得重一点就粗一点。" = "Felt tip: press harder for a thicker line.";
 "颜色" = "Color";
 "例如：每个小问单独作为一道题" = "e.g. Treat each sub-question as its own question";
 "例如：高一数学 第三章练习" = "e.g. Algebra II, Chapter 3 Practice";

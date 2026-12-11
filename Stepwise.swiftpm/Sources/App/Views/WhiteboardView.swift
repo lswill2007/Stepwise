@@ -599,7 +599,7 @@ struct BoardCanvas: UIViewRepresentable {
         canvas.minimumZoomScale = 0.25
         canvas.maximumZoomScale = 3
         canvas.bouncesZoom = true
-        canvas.showsCoverWhileReshaping = true
+        canvas.showsCoverWhileReplacing = true
         canvas.delegate = context.coordinator
         // 手指从最左边向右拽是拉回左栏，不是滚动画布（不在边上落下的手指，边缘手势马上就失败，不耽误滚动）
         canvas.panGestureRecognizer.require(toFail: edge)

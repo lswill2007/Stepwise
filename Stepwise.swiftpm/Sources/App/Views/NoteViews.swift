@@ -1399,12 +1399,12 @@ private struct NoteCanvasArea: View {
     let style: PaperStyle
 
     var body: some View {
-        NotebookCanvas(model: model, tools: model.tools)
+        // 这一块是跟着正文缩放过的：画布变高以后 PencilKit 有时不重画已有的笔迹，画布真的变了大小才逼它重画一遍
+        NotebookCanvas(model: model, tools: model.tools, redrawsAfterResize: true)
             .frame(height: model.height)
             .background(PaperPattern(style: style))
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.2)))
-            .onChange(of: model.height) { model.redrawSoon() }
     }
 }
 

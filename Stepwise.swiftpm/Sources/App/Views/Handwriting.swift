@@ -285,6 +285,9 @@ final class PadCanvasView: PKCanvasView {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
+        // 每个颜色分量 8 位：广色域的屏幕上默认给的是 16 位浮点的图，下面按字节找透明度就找错了地方
+        //（读到的是绿色的高位字节：黑、蓝这些颜色碰巧还读得出，自选的不带绿色的墨水会被当成“什么也没画”，白白重画好几遍）
+        format.preferredRange = .standard
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             context.cgContext.scaleBy(x: scale, y: scale)
             context.cgContext.translateBy(x: -region.minX, y: -region.minY)
@@ -425,7 +428,7 @@ final class PadCanvasView: PKCanvasView {
 
     // MARK: 停笔以后再整理
     //
-    // 整理笔画（笔的手感参数、去飞线）要用代码换掉整份笔迹。抬笔后马上换，正好撞上很快接着写的下一笔：
+    // 拿掉飞线要用代码换掉整份笔迹。抬笔后马上换，正好撞上很快接着写的下一笔：
     // PencilKit 正在换笔迹、重画的那一下落下的一笔，整笔都画不出来（录屏里 5 的横、8 的后半截就是这样没的）。
     // 所以连着写的时候不动笔迹，等笔停下来（抬笔一会儿、笔也没悬在纸上）再一起整理
 
@@ -500,15 +503,15 @@ final class PadCanvasView: PKCanvasView {
 
     // MARK: 画布刚变高就落笔
     //
-    // 点“加长”后画布变高（零点几秒的动画），PencilKit 要把字重画一遍。这时笔马上落下，它顾着正在写的这一笔，
+    // 画布变高以后 PencilKit 要把字重画一遍。这时笔马上落下，它顾着正在写的这一笔，
     // 别处的重画就停在半路、之后也不接着画：上面一截的字不显示，新写的一笔只露出半截（笔迹都在，只是没画出来，
     // 要等下一次画布变大小或者重开才回来）。落笔离画布变大小很近时，等笔停下来逼它重画一遍
 
-    /// 画布最近一次用按钮加长的时间
+    /// 画布最近一次变高的时间
     private var resizedAt: CFTimeInterval = 0
 
-    /// 画布马上要变大小（点了“加长”）
-    func sizeChanging() { resizedAt = CACurrentMediaTime() }
+    /// 画布真的变高了（见 PadContainerView：画布平时比看得见的高出一截，手写区加长多半不用动它）
+    func sizeChanged() { resizedAt = CACurrentMediaTime() }
 
     private func redrawIfResizedJustNow() {
         guard resizedAt > 0, touchWatcher.isDown else { return }
@@ -539,7 +542,7 @@ final class PadCanvasView: PKCanvasView {
     /// 先拿掉垫着的截图（里面还有擦掉的字）和等着做的换笔迹，换成空的，过一会儿再逼它重画一遍。
     /// 空的笔迹再换成空的 PencilKit 可能当成没变：中间先放一笔看不见的，保证它真的重画
     func eraseAll() {
-        // 等着做的换笔迹（整理笔锋、放回恢复的笔迹……）都是对着擦掉之前的字的，做了会把擦掉的字放回来
+        // 等着做的换笔迹（拿掉飞线、放回恢复的笔迹……）都是对着擦掉之前的字的，做了会把擦掉的字放回来
         deferredWork = []
         removeRedrawCover()
         pendingDrawing = nil
@@ -551,9 +554,9 @@ final class PadCanvasView: PKCanvasView {
                 guard let self, self.pendingDrawing == nil, self.drawing.strokes.isEmpty else { return }
                 self.removeRedrawCover()
                 self.isRefreshing = true
-                self.drawing = Self.invisibleDot
+                    self.drawing = Self.invisibleDot
                 self.drawing = PKDrawing()
-                self.isRefreshing = false
+                    self.isRefreshing = false
             }
         }
     }
@@ -626,15 +629,15 @@ final class PadCanvasView: PKCanvasView {
 
     // MARK: 用代码换笔迹时垫一张截图
     //
-    // 用代码给 drawing 赋值（写完一笔整理笔锋、撤销、排版变了挪笔迹、逼它重画……）后，PencilKit 要过几帧才把变了的地方重画好。
+    // 用代码给 drawing 赋值（撤销、拿掉飞线、排版变了挪笔迹、逼它重画……）后，PencilKit 要过几帧才把变了的地方重画好。
     // 这几帧里笔又落下开始写下一笔，PencilKit 会先顾着正在写的这一笔、停下别处的重画，直到这一笔写完：
     // 刚写的上一笔就在写下一笔时消失、抬笔后才回来。
     // 所以换笔迹前先拍一张现在的样子垫在画布下面（画布是透明的）：没重画好的地方露出来的是截图里的字，
     // 正在写的笔画在画布上，不会被挡住。PencilKit 重画完、笔也抬起来了再拿掉
 
-    /// 写完一笔整理笔锋、换笔迹时，垫着的截图一开始就露出来（白板）。
+    /// 撤销、重做、拿掉飞线这些换笔迹的时候，垫着的截图一开始就露出来（白板）。
     /// 白板的画布是一大块，真机上 PencilKit 换完笔迹要空一两帧才重画好，截图藏着的话字就闪一下
-    var showsCoverWhileReshaping = false
+    var showsCoverWhileReplacing = false
 
     /// 垫在画布下面的截图（连着换了几次就有几张，一起拿掉）
     private var redrawCovers: [UIView] = []
@@ -647,10 +650,10 @@ final class PadCanvasView: PKCanvasView {
 
     /// visible 为 false：先藏着，PencilKit 重画好之前又落笔了才露出来。
     /// 截图和画布上的字叠在一起会画两遍（边缘发硬、对不准时像重影，看起来就是别的字一下变模糊），
-    /// 所以只在真的需要它补位的时候才露出来：写完一笔整理笔锋时，PencilKit 不清空画布，直接换笔迹没有空白的一帧。
+    /// 所以只在真的需要它补位的时候才露出来：撤销、拿掉飞线时，PencilKit 不清空画布，直接换笔迹没有空白的一帧。
     ///
     /// changed / becoming：要换成的笔迹（纸的坐标）和变了的那一块。截图拍的是换之前的样子，
-    /// 整理笔锋前后这一笔的粗细、位置都不一样，叠在画布上整理后的笔画下面，写下一笔时这一笔就毛毛的、像糊了，
+    /// 换之前、换之后这一块的笔画不一样，叠在画布上新的笔画下面，写下一笔时这一块就毛毛的、像糊了，
     /// 一抬笔截图拿掉才又清楚。所以截图上这一块挖掉，换成照着新笔迹画的图，和画布上的一模一样
     func coverWhileRedrawing(visible: Bool = true, changed: CGRect? = nil, becoming newDrawing: PKDrawing? = nil) {
         guard window != nil, let superview, bounds.width > 1, bounds.height > 1,
@@ -1061,7 +1064,9 @@ final class InkTools: ObservableObject {
     /// 荧光笔的不透明度（0.15–1），1 就是荧光笔本来的样子
     @Published var markerOpacity: Double { didSet { UserDefaults.standard.set(markerOpacity, forKey: "inkMarkerOpacity") } }
 
-    /// 笔型（仿 GoodNotes）：钢笔有粗细变化，圆珠笔粗细均匀，签字笔介于两者之间
+    /// 笔型（仿 GoodNotes）：钢笔粗细跟着运笔变，圆珠笔粗细均匀，签字笔按得重就粗一点。
+    /// 三种都直接用 PencilKit 自带的墨水，写的时候看到什么样，纸上就是什么样：
+    /// 写完以后不再用代码把笔画换成“整理后”的样子（见 pkTool）
     enum PenKind: String, CaseIterable, Identifiable {
         case fountain, ballpoint, felt
         var id: String { rawValue }
@@ -1074,26 +1079,11 @@ final class InkTools: ObservableObject {
         }
     }
     @Published var penKind: PenKind { didSet { UserDefaults.standard.set(penKind.rawValue, forKey: "inkPenKind") } }
-    /// 压力灵敏度：0 粗细不随压力变，0.5 默认，1 压力影响大
-    @Published var penPressure: Double { didSet { UserDefaults.standard.set(penPressure, forKey: "inkPenPressure") } }
-    /// 笔尖扁平度：0 圆笔尖，1 很扁（书法效果）
-    @Published var penFlatness: Double { didSet { UserDefaults.standard.set(penFlatness, forKey: "inkPenFlatness") } }
-    /// 画笔稳定性：0 不处理，1 最平滑
-    @Published var penStability: Double { didSet { UserDefaults.standard.set(penStability, forKey: "inkPenStability") } }
     /// 局部橡皮擦的大小
     @Published var eraserWidth: Double { didSet { UserDefaults.standard.set(eraserWidth, forKey: "inkEraserWidth") } }
 
     static let penWidthRange: ClosedRange<Double> = 1...12
     static let eraserWidthRange: ClosedRange<Double> = 6...60
-
-    /// 写完一笔后要不要按手感参数重新整理
-    var shapesPenStrokes: Bool {
-        tool == .pen && (penNib > 0 || !InkShape.isDefault(pressure: penPressure, flatness: penFlatness, stability: penStability))
-    }
-
-    /// 钢笔的笔锋（横细竖粗）。PencilKit 自带的钢笔按笔身朝向算粗细，有的方向细得像头发丝，
-    /// 所以钢笔写的时候用普通的笔，写完一笔再按这个整理出粗细变化
-    var penNib: Double { penKind == .fountain ? 0.6 : 0 }
 
     static let penColors = ["#1C1C1E", "#1F4FA8", "#C0392B", "#2E7D32"]
     static let markerColors = ["#FFE066", "#A5E887", "#FFA8C5", "#9CD3FF"]
@@ -1129,9 +1119,6 @@ final class InkTools: ObservableObject {
         markerWidth = d.object(forKey: "inkMarkerWidth") as? Double ?? 16
         markerOpacity = d.object(forKey: "inkMarkerOpacity") as? Double ?? 1
         penKind = PenKind(rawValue: d.string(forKey: "inkPenKind") ?? "") ?? .felt
-        penPressure = d.object(forKey: "inkPenPressure") as? Double ?? 0.5
-        penFlatness = d.object(forKey: "inkPenFlatness") as? Double ?? 0
-        penStability = d.object(forKey: "inkPenStability") as? Double ?? 0
         eraserWidth = d.object(forKey: "inkEraserWidth") as? Double ?? 18
     }
 
@@ -1141,13 +1128,16 @@ final class InkTools: ObservableObject {
     func pkTool() -> PKTool {
         switch tool {
         case .pen:
+            // 写的时候的样子就是最后的样子：粗细变化都由 PencilKit 的墨水边写边画出来。
+            // 以前钢笔（和压力灵敏度、扁平度、稳定性这些手感参数）是写完、笔停下半秒后用代码把这几笔整个换成整理过的：
+            // 换的那一下 PencilKit 要把这一块重画一遍，刚写的字先变粗发糊、再变清楚，粗细也跟着变一下
             let ink: PKInkingTool.InkType
             switch penKind {
-            case .fountain: ink = .pen
+            case .fountain: ink = .fountainPen
             case .ballpoint: ink = .monoline
             case .felt: ink = .pen
             }
-            return PKInkingTool(ink, color: UIColor(hex: penColor), width: penWidth)
+            return PKInkingTool(ink, color: UIColor(hex: penColor), width: Self.inkWidth(penWidth, for: ink))
         case .marker:
             return PKInkingTool(.marker, color: UIColor(hex: markerColor).withAlphaComponent(markerOpacity), width: markerWidth)
         case .eraser: return eraserKind == .stroke ? PKEraserTool(.vector) : PKEraserTool(.bitmap, width: eraserWidth)
@@ -1155,6 +1145,17 @@ final class InkTools: ObservableObject {
         // 套索也是圈一笔、这一笔不留（见 InkLasso.swift），不用 PencilKit 自带的套索
         case .lasso, .ask: return PKInkingTool(.monoline, color: .clear, width: 2)
         }
+    }
+
+    /// “笔尖粗细”换成这种墨水的粗细。系统的钢笔同样的数值画出来比别的笔细（系统自己给的默认粗细，钢笔是 4.0、
+    /// 普通的笔是 2.68），能用的范围也不一样（1.5–14）：把滑块的整个范围均匀地对到钢笔能用的范围上，
+    /// 默认的 3 对到 3.8 左右，滑块拉到哪里都有变化。别的笔照原来的数值给（圆珠笔、签字笔写出来的粗细和以前一样）
+    static func inkWidth(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
+        guard ink == .fountainPen else { return CGFloat(width) }
+        let valid = ink.validWidthRange
+        let span = penWidthRange.upperBound - penWidthRange.lowerBound
+        let t = CGFloat(min(max((width - penWidthRange.lowerBound) / span, 0), 1))
+        return valid.lowerBound + t * (valid.upperBound - valid.lowerBound)
     }
 
     /// 圈选提问之前的工具，圈完一次就切回去
@@ -1614,14 +1615,6 @@ final class HandwritingModel: ObservableObject {
 
     func addSpace() {
         height += Self.growStep
-        canvas?.sizeChanging()
-    }
-
-    /// 画布变高以后 PencilKit 有时不重画已有的笔迹（笔记里的手写块是缩放过的）：停一下放回一次逼它重画
-    func redrawSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.canvas?.refreshRendering()
-        }
     }
 
     /// 写字时推迟的加长：等正在写的这一笔写完再加长
@@ -1815,6 +1808,100 @@ final class InkHost {
     weak var view: UIView?
 }
 
+/// 手写区的画布外面包一层。
+///
+/// 做题的手写区、笔记的手写块写到底会自己加长（每次 240 点）。画布要是跟着手写区一起变高，每加长一次
+/// PencilKit 就要按新的大小把整块重画一遍：刚写的字先不见、过一下才回来（模拟器里录到大约 0.2 秒），
+/// 写三四行就来一次，正好夹在两笔中间，页面加长带着动画时画好的字还会被拉长。所以画布比看得见的手写区高出一截，
+/// 多出来的被这一层裁掉：手写区加长时只是多露出一截，画布不动；余量快用完了，等笔停下来再把画布加高一大截。
+/// 用不着加长的手写区，画布一直不变大小
+final class PadContainerView: UIView {
+    let canvas = PadCanvasView()
+    /// 写到底会自己加长的手写区：画布留出余量。笔记文字上的涂鸦层不加长，画布就和这一层一样大
+    var keepsHeadroom = false {
+        didSet {
+            guard keepsHeadroom != oldValue else { return }
+            clipsToBounds = keepsHeadroom
+            setNeedsLayout()
+        }
+    }
+    /// 画布变高以后逼 PencilKit 重画一遍：笔记的手写块是缩放过的，变高以后它有时不重画已有的笔迹
+    var redrawsAfterResize = false
+    private var growQueued = false
+    /// 已经加高到留足余量过。还没加长过的手写区只留一点余量（一页上有好几块手写区，每块都留一大截太占显存），
+    /// 也不去动它：只写几行、用不着加长的手写区，画布从头到尾不变大小
+    private var toppedUp = false
+
+    /// 加长过的手写区，画布加高到比看得见的高出这么多
+    static let headroom: CGFloat = 960
+    /// 加长过的手写区，余量少于这么多就该加高了。手写区一次加长 240 点：留够连着加长两次，中间总有停笔的时候
+    static let minHeadroom: CGFloat = 480
+    /// 还没加长过的手写区留的余量：够加长一次
+    static let idleHeadroom: CGFloat = 240
+    /// 画布最高到这么高还留大余量，再高就只留一点：PencilKit 按整块画布要贴图，太大了会要不出来（PDF 笔记也是按这个高度限制放大倍数的，见 PDFNoteView 里的 maxZoom）
+    static let tallCanvas: CGFloat = 3600
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        addSubview(canvas)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        guard keepsHeadroom else {
+            if canvas.frame != bounds { canvas.frame = bounds }
+            return
+        }
+        let size = canvas.frame.size
+        if canvas.frame.origin != .zero || size.width != bounds.width {
+            // 第一次排版、宽度变了（转屏、收起左栏）
+            resizeCanvas(topUp: false)
+        } else if size.height < bounds.height {
+            // 余量用完了：马上
+            resizeCanvas(topUp: true)
+        } else if size.height - bounds.height < (toppedUp ? Self.minHeadroom : Self.idleHeadroom), !growQueued {
+            // 余量不多了：等笔停下来再加高，不夹在两笔中间
+            growQueued = true
+            canvas.whenSettled { [weak self] in
+                guard let self else { return }
+                self.growQueued = false
+                let room = self.canvas.frame.height - self.bounds.height
+                if room < (self.toppedUp ? Self.minHeadroom : Self.idleHeadroom) { self.resizeCanvas(topUp: true) }
+            }
+        }
+    }
+
+    private func resizeCanvas(topUp: Bool) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let first = canvas.frame.width < 1
+        if topUp { toppedUp = true }
+        // 已经很高的手写区只留一点余量
+        let room = toppedUp && bounds.height + Self.headroom <= Self.tallCanvas ? Self.headroom : Self.idleHeadroom
+        let wanted = (bounds.height + room).rounded(.up)
+        // 只加高，不缩回去
+        let target = CGRect(x: 0, y: 0, width: bounds.width, height: max(wanted, canvas.frame.height))
+        guard canvas.frame != target else { return }
+        let taller = !first && target.height != canvas.frame.height
+        // 外面的排版正带着动画变（页面在加长）时也一下子变过去：带着动画变，画好的字会被拉长、挪位置
+        UIView.performWithoutAnimation { canvas.frame = target }
+        guard taller else { return }
+        // 这时笔马上落下的话，等笔停下来逼它重画一遍（见 PadCanvasView.redrawIfResizedJustNow）
+        canvas.sizeChanged()
+        if redrawsAfterResize {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.redrawDelay) { [weak canvas] in
+                canvas?.whenSettled { [weak canvas] in canvas?.refreshRendering() }
+            }
+        }
+    }
+
+    /// 画布变高以后过这么久逼它重画（等这一次排版停下来）
+    private static let redrawDelay: CFTimeInterval = 0.3
+}
+
 /// 笔记本里的一块手写区：横线纸背景；画布不自己滚动，手指拖动滚的是整本笔记
 struct NotebookCanvas: UIViewRepresentable {
     @ObservedObject var model: HandwritingModel
@@ -1823,9 +1910,12 @@ struct NotebookCanvas: UIViewRepresentable {
     var host: InkHost?
     /// 画布比文字四周各大出多少：从文字里写出去的笔画照样画得出来
     var overflow: CGFloat = 0
+    /// 画布变高以后逼 PencilKit 重画一遍（笔记的手写块，见 PadContainerView）
+    var redrawsAfterResize = false
 
-    func makeUIView(context: Context) -> PadCanvasView {
-        let canvas = PadCanvasView()
+    func makeUIView(context: Context) -> PadContainerView {
+        let container = PadContainerView()
+        let canvas = container.canvas
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.overrideUserInterfaceStyle = .light
@@ -1838,6 +1928,10 @@ struct NotebookCanvas: UIViewRepresentable {
         canvas.overflow = overflow
         // 做题的手写区写到底会自己加长
         canvas.growsDown = host == nil
+        container.keepsHeadroom = host == nil
+        container.redrawsAfterResize = redrawsAfterResize
+        // 涂鸦层不挡触摸：这一层也不能挡
+        container.isUserInteractionEnabled = host == nil
         canvas.delegate = context.coordinator
         // Apple Pencil 双击 / 捏合切换橡皮擦
         let pencil = UIPencilInteraction()
@@ -1849,13 +1943,15 @@ struct NotebookCanvas: UIViewRepresentable {
         // 文字视图可能还没建好，下一轮再挂一次
         attachToHost(canvas)
         DispatchQueue.main.async { attachToHost(canvas) }
-        return canvas
+        return container
     }
 
-    func updateUIView(_ uiView: PadCanvasView, context: Context) {
-        attachToHost(uiView)
+    func updateUIView(_ uiView: PadContainerView, context: Context) {
+        let canvas = uiView.canvas
+        uiView.redrawsAfterResize = redrawsAfterResize
+        attachToHost(canvas)
         // 工具在任何一块手写区换了，所有手写区跟着换
-        if model.canvas !== uiView { model.attach(uiView) } else { model.applyTools() }
+        if model.canvas !== canvas { model.attach(canvas) } else { model.applyTools() }
     }
 
     /// 涂鸦层：书写手势挂到文字视图上，画布不挡触摸（套索选中的笔迹在窗口上的浮层里拖，见 InkLasso.swift）
@@ -1880,6 +1976,8 @@ struct NotebookCanvas: UIViewRepresentable {
 
         /// 写字时锁住的页面：手掌碰到屏幕把页面滚动了，笔下的纸跟着动，会画出一条笔直的长线
         private weak var lockedScroll: UIScrollView?
+        /// 这一笔已经告诉过别处“开始写了”
+        private var announcedStroke = false
 
         private func lockScrolling(_ gesture: UIGestureRecognizer) {
             guard lockedScroll == nil else { return }
@@ -1903,8 +2001,15 @@ struct NotebookCanvas: UIViewRepresentable {
             default: break
             }
             // 开始写：工具栏自动缩小。笔记上的涂鸦层把书写手势挂在文字视图上，
-            // 不一定会走 canvasViewDidBeginUsingTool，手势也可能只收到“结束”，所以这里也发
-            if [.began, .changed, .ended].contains(gesture.state) { model.tools.writingBegan.send() }
+            // 不一定会走 canvasViewDidBeginUsingTool，手势也可能只收到“结束”，所以这里也发。
+            // 一笔只发一次：以前笔每动一下都发，页面上每道题、工具栏都要跟着处理一遍，全压在写字的这条线程上
+            switch gesture.state {
+            case .began, .changed, .ended:
+                if !announcedStroke { model.tools.writingBegan.send() }
+                announcedStroke = gesture.state != .ended
+            default:
+                announcedStroke = false
+            }
             // 写字时推迟的加长，这一笔写完再补上
             if [.ended, .cancelled, .failed].contains(gesture.state) { model.strokeEnded() }
             // 橡皮擦：垫着的截图拿掉；擦完等笔停下来把画布重画一遍，不留擦掉的字的影子
@@ -2053,36 +2158,36 @@ struct NotebookCanvas: UIViewRepresentable {
                 model.circled(stroke: stroke)
                 return
             }
-            // 飞线（Apple Pencil 落笔、抬笔的那一下偶尔报来一个离得很远的点）、笔的手感参数（压力灵敏度、笔尖扁平度、稳定性）：
-            // 刚写的这几笔先记下来，等笔停下来再一起整理（见 tidy）。纸上、model 里先按写出来的样子记
+            // 飞线（Apple Pencil 落笔、抬笔的那一下偶尔报来一个离得很远的点）：这一笔里真有飞线才记下来，
+            // 等笔停下来把飞出去的点拿掉（见 tidy）。平时写的字写成什么样就是什么样，写完以后不用代码动画布上的笔迹
             let oldCount = model.drawing.strokes.count
             if byPen, current.strokes.count > oldCount {
                 let inking = model.tools.tool == .pen || model.tools.tool == .marker
                 let despike = inking && pad.strokeHadPencil
-                let shape = model.tools.shapesPenStrokes
-                if despike || shape {
-                    untidy.append(contentsOf: current.strokes[oldCount...].map {
-                        TidyItem(key: CircleKey($0), despike: despike, shape: shape)
-                    })
-                    if untidy.count > 400 { untidy.removeFirst(untidy.count - 400) }
+                for stroke in current.strokes[oldCount...] {
+                    let spiky = despike && Self.withoutSpikes(stroke, scale: pad.zoomScale) != nil
+                    // 已经有带飞线的一笔等着整理（包括上一次因为套索选着笔迹没整理成的）：它后面接着写的也记上，
+                    // 整理时撤销记录才对得上（见 tidy 里的 isTail），也借这一笔再排一次整理
+                    guard spiky || tidyQueued || !untidy.isEmpty else { continue }
+                    untidy.append(TidyItem(key: CircleKey(stroke), despike: despike))
                     scheduleTidy(pad)
                 }
+                if untidy.count > 400 { untidy.removeFirst(untidy.count - 400) }
             }
             model.drawingChanged(current)
             dropReturnedCircle()
         }
 
-        // MARK: 停笔以后整理刚写的笔画
+        // MARK: 停笔以后拿掉飞线
         //
-        // 以前每写完一笔马上换成整理过的样子。换笔迹要把整份笔迹交给 PencilKit，正好撞上很快接着写的下一笔：
+        // 只有带飞线的一笔才会走到这里（很少见）。拿掉飞线要把整份笔迹交给 PencilKit 换一次，正好撞上很快接着写的下一笔：
         // 下一笔还没放进笔迹就被换掉（写出来、一抬笔就消失），或者落笔时 PencilKit 正在换、整笔画不出来 ——
-        // 连着写数字时“4 少一竖、5 少一横”就是这么来的。现在连着写的时候一笔也不动，笔停下来再把这几笔一起换掉
+        // 所以连着写的时候一笔也不动，笔停下来再换
 
-        /// 写下以后还没整理的一笔：要不要去飞线、要不要按笔的手感参数重新生成（看写的时候用的工具）
+        /// 带飞线的一笔，和它后面接着写的几笔：要不要去飞线（看写的时候用的工具）
         private struct TidyItem {
             let key: CircleKey
             let despike: Bool
-            let shape: Bool
         }
 
         private var untidy: [TidyItem] = []
@@ -2099,7 +2204,7 @@ struct NotebookCanvas: UIViewRepresentable {
             }
         }
 
-        /// 笔停下来了：刚写的这几笔去掉飞线、按笔的手感参数重新生成，一次换上去。
+        /// 笔停下来了：带飞线的那一笔拿掉飞出去的点，换上去。
         /// 撤销照样一笔一笔地撤：PencilKit 记的“加了原来那一笔”拿掉，换成自己记的，每一步撤掉一笔
         private func tidy(_ pad: PadCanvasView) {
             // 套索选着笔迹：画布上不是完整的笔迹，这时不整理（放下以后下一次再说）
@@ -2114,7 +2219,7 @@ struct NotebookCanvas: UIViewRepresentable {
             let found = shown.strokes.indices.filter { wanted[CircleKey(shown.strokes[$0])] != nil }
             guard let first = found.first else { return }
             // 这几笔连成纸上最后一段（后面没有别的笔画）：撤销记录最上面就是 PencilKit 记的这几笔，能换成自己记的一笔一步。
-            // 不是的话（中间框选挪过、后面又写了不整理的笔画）笔的手感就不整理了（撤销记不对），飞线照样拿掉
+            // 不是的话（中间框选挪过）飞线照样拿掉，撤销记录不动
             let isTail = found.count == shown.strokes.count - first
             var strokes = shown.strokes
             var originals: [PKStroke] = []
@@ -2125,10 +2230,6 @@ struct NotebookCanvas: UIViewRepresentable {
                 if item.despike, let cleaned = Self.withoutSpikes(stroke, scale: pad.zoomScale) {
                     originals.append(stroke)
                     stroke = cleaned
-                    changed = true
-                }
-                if item.shape, isTail, let reshaped = Self.shaped(stroke, tools: model.tools) {
-                    stroke = reshaped
                     changed = true
                 }
                 strokes[i] = stroke
@@ -2142,7 +2243,7 @@ struct NotebookCanvas: UIViewRepresentable {
             if !originals.isEmpty { repaintSoon(pad) }
             // 换之前垫一张截图（先藏着）：PencilKit 重画好之前又落笔写下一笔时露出来，刚写的字也不会消失。
             // 变了的那几笔在截图上换成新的样子，露出来时和画布上的对得上，不会糊
-            pad.coverWhileRedrawing(visible: pad.showsCoverWhileReshaping, changed: Self.changedBounds(shown, target), becoming: target)
+            pad.coverWhileRedrawing(visible: pad.showsCoverWhileReplacing, changed: Self.changedBounds(shown, target), becoming: target)
             guard isTail, let manager = pad.undoManager else {
                 // 只拿掉了飞线：别的笔画原样留着，撤销记录不动
                 applying = true
@@ -2273,7 +2374,7 @@ struct NotebookCanvas: UIViewRepresentable {
             let undoManager = canvasView.undoManager
             // 换之前垫一张截图（先藏着）：PencilKit 重画好之前又落笔写下一笔时露出来，刚写的字也不会消失。
             // 变了的那几笔在截图上换成新的样子，露出来时和画布上的对得上，不会糊
-            canvasView.coverWhileRedrawing(visible: canvasView.showsCoverWhileReshaping, changed: Self.changedBounds(canvasView.paperDrawing, drawing),
+            canvasView.coverWhileRedrawing(visible: canvasView.showsCoverWhileReplacing, changed: Self.changedBounds(canvasView.paperDrawing, drawing),
                                            becoming: drawing)
             applying = true
             canvasView.paperDrawing = drawing
@@ -2320,25 +2421,6 @@ struct NotebookCanvas: UIViewRepresentable {
             let changed = a[start...] + b[start...]
             guard !changed.isEmpty, changed.count <= 40 else { return nil }
             return changed.reduce(CGRect.null) { $0.union($1.renderBounds) }
-        }
-
-        /// 按笔的手感参数重新生成一笔（写下的时间、点数不变）
-        static func shaped(_ stroke: PKStroke, tools: InkTools) -> PKStroke? {
-            let original = Array(stroke.path)
-            guard original.count > 1 else { return nil }
-            let points = original.map { InkShape.Point(location: $0.location, force: $0.force, size: $0.size.width) }
-            let smoothed = InkShape.smooth(points, stability: tools.penStability)
-            let widths = InkShape.widths(smoothed, pressure: tools.penPressure, flatness: tools.penFlatness,
-                                         nib: tools.penNib)
-            let newPoints = original.indices.map { i -> PKStrokePoint in
-                let p = original[i]
-                let scale = widths[i] / max(p.size.width, 0.01)
-                return PKStrokePoint(location: smoothed[i].location, timeOffset: p.timeOffset,
-                                     size: CGSize(width: widths[i], height: p.size.height * scale),
-                                     opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude)
-            }
-            let path = PKStrokePath(controlPoints: newPoints, creationDate: stroke.path.creationDate)
-            return PKStroke(ink: stroke.ink, path: path, transform: stroke.transform, mask: stroke.mask)
         }
 
         // iPadOS 17.0–17.4
@@ -2994,7 +3076,7 @@ struct InkOptionsDismissLayer: View {
     }
 }
 
-/// 当前工具的参数：笔（颜色、笔型、粗细、压力灵敏度、笔尖扁平度、稳定性），荧光笔（颜色、粗细、不透明度），橡皮（方式、大小）
+/// 当前工具的参数：笔（颜色、笔型、粗细），荧光笔（颜色、粗细、不透明度），橡皮（方式、大小）
 private struct InkOptionsPanel: View {
     @ObservedObject var tools: InkTools
     @AppStorage(PalmGuard.storageKey) private var palmGuard = true
@@ -3047,21 +3129,23 @@ private struct InkOptionsPanel: View {
             }
             .pickerStyle(.segmented)
             slider(L("笔尖粗细"), $tools.penWidth, InkTools.penWidthRange, String(format: "%.1f", tools.penWidth))
-            slider(L("压力灵敏度"), $tools.penPressure, 0...1, percent(tools.penPressure))
-            slider(L("笔尖扁平度"), $tools.penFlatness, 0...1, percent(tools.penFlatness))
-            slider(L("画笔稳定性"), $tools.penStability, 0...1, percent(tools.penStability))
             HStack {
-                Text("扁平的笔尖斜着写：横细竖粗，像钢笔、书法笔。稳定性越高，手抖时线条越顺。")
-                    .font(.caption).foregroundStyle(.secondary)
+                // 留两行：三种笔的说明长短不一，面板不跟着变高变矮
+                Text(penKindHint).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true)
                 Spacer()
-                Button("恢复默认") {
-                    tools.penPressure = 0.5
-                    tools.penFlatness = 0
-                    tools.penStability = 0
-                    tools.penWidth = 3
-                }
-                .font(.caption)
+                Button("恢复默认") { tools.penWidth = 3 }
+                    .font(.caption)
             }
+        }
+    }
+
+    /// 这种笔写出来什么样
+    private var penKindHint: String {
+        switch tools.penKind {
+        case .fountain: return L("钢笔：粗细跟着运笔的方向和轻重变化，写的时候就是最后的样子。")
+        case .ballpoint: return L("圆珠笔：粗细均匀。")
+        case .felt: return L("签字笔：按得重一点就粗一点。")
         }
     }
 
@@ -3173,7 +3257,6 @@ final class HandwritingModel: ObservableObject {
     @Published var askRegionVisible = false
     var onEraserTouch: ((CGPoint) -> Void)?
     func addSpace() {}
-    func redrawSoon() {}
     func inkSpan(inRow row: Int, part: Int? = nil) -> ClosedRange<CGFloat>? { nil }
     func inkParts(inRow row: Int) -> [ClosedRange<CGFloat>] { [] }
     func inkColumns(inRow row: Int) -> [(column: Int, range: ClosedRange<CGFloat>)] { [] }
@@ -3193,6 +3276,7 @@ struct NotebookCanvas: View {
     @ObservedObject var tools: InkTools
     var host: InkHost?
     var overflow: CGFloat = 0
+    var redrawsAfterResize = false
     var body: some View { Color.clear }
 }
 
