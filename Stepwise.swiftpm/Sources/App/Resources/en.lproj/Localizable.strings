@@ -88,7 +88,7 @@
 "调节" = "Adjust";
 "重做" = "Redo";
 "钢笔" = "Fountain Pen";
-"钢笔：粗细跟着运笔的方向和轻重变化，写的时候就是最后的样子。" = "Fountain pen: line width follows the direction and pressure of your stroke, and what you see as you write is final.";
+"钢笔：按得重一点就粗一点，轻一点就细。" = "Fountain pen: press harder for a thicker line, lighter for a thinner one.";
 "圆珠笔：粗细均匀。" = "Ballpoint: even line width.";
 "签字笔：按得重一点就粗一点。" = "Felt tip: press harder for a thicker line.";
 "颜色" = "Color";

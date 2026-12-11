@@ -1064,7 +1064,7 @@ final class InkTools: ObservableObject {
     /// 荧光笔的不透明度（0.15–1），1 就是荧光笔本来的样子
     @Published var markerOpacity: Double { didSet { UserDefaults.standard.set(markerOpacity, forKey: "inkMarkerOpacity") } }
 
-    /// 笔型（仿 GoodNotes）：钢笔粗细跟着运笔变，圆珠笔粗细均匀，签字笔按得重就粗一点。
+    /// 笔型（仿 GoodNotes）：钢笔、签字笔按得重就粗一点，圆珠笔粗细均匀。
     /// 三种都直接用 PencilKit 自带的墨水，写的时候看到什么样，纸上就是什么样：
     /// 写完以后不再用代码把笔画换成“整理后”的样子（见 pkTool）
     enum PenKind: String, CaseIterable, Identifiable {
@@ -1133,7 +1133,9 @@ final class InkTools: ObservableObject {
             // 换的那一下 PencilKit 要把这一块重画一遍，刚写的字先变粗发糊、再变清楚，粗细也跟着变一下
             let ink: PKInkingTool.InkType
             switch penKind {
-            case .fountain: ink = .fountainPen
+            // 钢笔和签字笔用同一种墨水（按轻重变粗细）。系统的钢笔墨水（.fountainPen）粗细变化的幅度调不了、
+            // 有的方向细得像发丝，最细也只能到 1.5；用户试过以后要效果弱一些、最细再细一些
+            case .fountain: ink = .pen
             case .ballpoint: ink = .monoline
             case .felt: ink = .pen
             }
@@ -1147,20 +1149,26 @@ final class InkTools: ObservableObject {
         }
     }
 
-    /// “笔尖粗细”换成这种墨水的粗细：三种笔同一个滑块位置，写出来差不多粗。签字笔（.pen）照滑块的数值给，另外两种对着它换算：
-    /// - 钢笔（.fountainPen）同样的数值画出来比别的笔细（系统自己给的默认粗细，钢笔是 4.0、普通的笔是 2.68），
-    ///   能用的范围也不一样（1.5–14）：把滑块的整个范围均匀地对到钢笔能用的范围上，默认的 3 对到 3.8 左右
-    /// - 圆珠笔（.monoline）正相反，同样的数值粗得多，能用的范围只有 0.5–4：以前直接给滑块的数值，默认的 3 画出来
-    ///   是签字笔的两倍多粗，滑块 4 以上不再变。模拟器里量过（同一块白板上各画一条横线）：圆珠笔每 1 个单位约 4.9 像素粗，
-    ///   签字笔在滑块 1 / 3 / 6 / 12 时是 3.9 / 7.2 / 11.8 / 19.7 像素，折成圆珠笔的数值是 0.8 / 1.5 / 2.4 / 4.0，
-    ///   差不多是一条直线：滑块 1 对 0.8，12 对到它的上限 4
+    /// “笔尖粗细”换成这种墨水的粗细：同一个滑块位置，几种笔写出来差不多粗，滑块最左边是这种墨水能给的最细。
+    /// - 签字笔、钢笔（.pen）：滑块 1–12 对到 0.88（它的下限）–12，差不多就是滑块的数值
+    /// - 圆珠笔（.monoline）同样的数值粗得多，能用的范围只有 0.5–4。模拟器里量过（同一块白板上各画一条横线）：
+    ///   圆珠笔每 1 个单位约 4.9 像素粗，签字笔在滑块 1 / 3 / 6 / 12 时是 3.9 / 7.2 / 11.8 / 19.7 像素，
+    ///   折成圆珠笔的数值是 0.8 / 1.5 / 2.4 / 4.0。滑块 3 以上照这个对（3 对 1.4，12 对上限 4）；
+    ///   3 以下一路细到它的下限 0.5，最细一档比签字笔还细
     static func inkWidth(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
-        guard ink == .fountainPen || ink == .monoline else { return CGFloat(width) }
         let valid = ink.validWidthRange
-        let span = penWidthRange.upperBound - penWidthRange.lowerBound
-        let t = CGFloat(min(max((width - penWidthRange.lowerBound) / span, 0), 1))
-        let thinnest = ink == .monoline ? max(valid.lowerBound, 0.8) : valid.lowerBound
-        return thinnest + t * (valid.upperBound - thinnest)
+        let low = penWidthRange.lowerBound, high = penWidthRange.upperBound
+        let w = min(max(width, low), high)
+        func between(_ a: Double, _ b: Double, _ from: CGFloat, _ to: CGFloat) -> CGFloat {
+            from + CGFloat((w - a) / (b - a)) * (to - from)
+        }
+        let result: CGFloat
+        if ink == .monoline {
+            result = w < 3 ? between(low, 3, valid.lowerBound, 1.4) : between(3, high, 1.4, valid.upperBound)
+        } else {
+            result = between(low, high, valid.lowerBound, CGFloat(high))
+        }
+        return min(max(result, valid.lowerBound), valid.upperBound)
     }
 
     /// 圈选提问之前的工具，圈完一次就切回去
@@ -3148,7 +3156,7 @@ private struct InkOptionsPanel: View {
     /// 这种笔写出来什么样
     private var penKindHint: String {
         switch tools.penKind {
-        case .fountain: return L("钢笔：粗细跟着运笔的方向和轻重变化，写的时候就是最后的样子。")
+        case .fountain: return L("钢笔：按得重一点就粗一点，轻一点就细。")
         case .ballpoint: return L("圆珠笔：粗细均匀。")
         case .felt: return L("签字笔：按得重一点就粗一点。")
         }
