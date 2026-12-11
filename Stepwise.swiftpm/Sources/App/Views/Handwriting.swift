@@ -1147,15 +1147,20 @@ final class InkTools: ObservableObject {
         }
     }
 
-    /// “笔尖粗细”换成这种墨水的粗细。系统的钢笔同样的数值画出来比别的笔细（系统自己给的默认粗细，钢笔是 4.0、
-    /// 普通的笔是 2.68），能用的范围也不一样（1.5–14）：把滑块的整个范围均匀地对到钢笔能用的范围上，
-    /// 默认的 3 对到 3.8 左右，滑块拉到哪里都有变化。别的笔照原来的数值给（圆珠笔、签字笔写出来的粗细和以前一样）
+    /// “笔尖粗细”换成这种墨水的粗细：三种笔同一个滑块位置，写出来差不多粗。签字笔（.pen）照滑块的数值给，另外两种对着它换算：
+    /// - 钢笔（.fountainPen）同样的数值画出来比别的笔细（系统自己给的默认粗细，钢笔是 4.0、普通的笔是 2.68），
+    ///   能用的范围也不一样（1.5–14）：把滑块的整个范围均匀地对到钢笔能用的范围上，默认的 3 对到 3.8 左右
+    /// - 圆珠笔（.monoline）正相反，同样的数值粗得多，能用的范围只有 0.5–4：以前直接给滑块的数值，默认的 3 画出来
+    ///   是签字笔的两倍多粗，滑块 4 以上不再变。模拟器里量过（同一块白板上各画一条横线）：圆珠笔每 1 个单位约 4.9 像素粗，
+    ///   签字笔在滑块 1 / 3 / 6 / 12 时是 3.9 / 7.2 / 11.8 / 19.7 像素，折成圆珠笔的数值是 0.8 / 1.5 / 2.4 / 4.0，
+    ///   差不多是一条直线：滑块 1 对 0.8，12 对到它的上限 4
     static func inkWidth(_ width: Double, for ink: PKInkingTool.InkType) -> CGFloat {
-        guard ink == .fountainPen else { return CGFloat(width) }
+        guard ink == .fountainPen || ink == .monoline else { return CGFloat(width) }
         let valid = ink.validWidthRange
         let span = penWidthRange.upperBound - penWidthRange.lowerBound
         let t = CGFloat(min(max((width - penWidthRange.lowerBound) / span, 0), 1))
-        return valid.lowerBound + t * (valid.upperBound - valid.lowerBound)
+        let thinnest = ink == .monoline ? max(valid.lowerBound, 0.8) : valid.lowerBound
+        return thinnest + t * (valid.upperBound - thinnest)
     }
 
     /// 圈选提问之前的工具，圈完一次就切回去
