@@ -52,8 +52,10 @@ struct SettingsView: View {
         // 换分类时回到这一类的第一页
         .onChange(of: pane) { path = [] }
         .onAppear {
-            // 还没填任何 Key（比如刚同意数据说明后被带过来）时直接打开 AI 模型
-            if !store.providers.contains(where: \.hasKey) { pane = .ai }
+            // 打开设置时再查一次端侧模型能不能用（设置从好几个地方都能打开，所以写在这里）
+            store.refreshOnDeviceStatus()
+            // 还没填任何 Key、现在用的也用不了（比如刚同意数据说明后被带过来）时直接打开 AI 模型
+            if !store.providers.contains(where: \.hasKey) && store.activeProvider?.isUsable != true { pane = .ai }
         }
         .modifier(LargeSheetSizing())
         .sheet(isPresented: $showConsent) { ConsentView() }
@@ -163,8 +165,15 @@ struct SettingsView: View {
             Section {
                 if let p = store.activeProvider {
                     LabeledContent("服务商", value: p.name)
-                    LabeledContent(L("模型"), value: p.model.isEmpty ? L("未选择") : p.model)
-                    if !p.hasKey {
+                    if p.isOnDevice {
+                        // 端侧模型没有 Key、只有一个模型：这里说它现在能不能用
+                        let status = store.onDeviceStatus
+                        Label(status.message, systemImage: status == .available ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(status == .available ? Color.green : Color.orange)
+                    } else {
+                        LabeledContent(L("模型"), value: p.model.isEmpty ? L("未选择") : p.model)
+                    }
+                    if !p.isOnDevice && !p.hasKey {
                         Label("还没有填写这个服务商的 API Key", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
@@ -189,6 +198,13 @@ struct SettingsView: View {
                             }
                             if p.hasKey {
                                 Image(systemName: "key.fill").foregroundStyle(.green)
+                            } else if p.isOnDevice {
+                                // 没有 Key 可填：能用时标绿色的“本机”，用不了时是灰的
+                                let usable = store.onDeviceStatus == .available
+                                Text("本机").font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .foregroundStyle(usable ? Color.green : Color.secondary)
+                                    .background((usable ? Color.green : Color.secondary).opacity(0.15), in: Capsule())
                             }
                         }
                     }
@@ -219,6 +235,19 @@ struct SettingsView: View {
             } footer: {
                 Text("检查、提示、讲解、笔记和周报用的语言。默认跟随界面语言（繁体界面默认用粤语，韩语界面用韩语）；用英文学 AP、IB 等课程时可以单独选 English，想让 AI 用韩语回答可以选“한국어”，准备香港 DSE 可以选粤语：讲解用粤语口语，答案用 DSE 的繁体书面语。")
             }
+            // 演示：自带的三道示例题（Demo.swift），随时可以再加一份新的
+            Section {
+                Button {
+                    store.addDemoSet()
+                    dismiss()
+                } label: {
+                    Label(store.set(Demo.setID) == nil ? L("添加示例题") : L("重新添加示例题"), systemImage: "play.rectangle")
+                }
+            } header: {
+                Text("演示")
+            } footer: {
+                Text("三道已经写好手写作答的示例题。没有可用的模型时，点“检查”会播放预先录好的批改，不联网，也不需要 API Key；有可用的模型时，它们和别的题一样由模型检查。重新添加会恢复原来的手写，并清掉之前的检查记录。")
+            }
         case .practice:
             gradingSection
             followUpSection
@@ -246,6 +275,8 @@ struct SettingsView: View {
                 Link(destination: AppInfo.supportURL) {
                     Label("帮助与反馈", systemImage: "questionmark.circle")
                 }
+                Label("用 Apple 端侧模型时，题目、作答和对话都在这台 iPad 上处理，不会发送出去。", systemImage: "ipad")
+                    .font(.callout).foregroundStyle(.secondary)
             } header: {
                 Text("数据与隐私")
             } footer: {
@@ -352,7 +383,7 @@ struct SettingsView: View {
             }
 
             modelOverride(L("检查与提示模型"), providerID: $store.gradingProviderID, model: $store.gradingModel,
-                          resolved: store.gradingProvider)
+                          resolved: store.gradingProvider, allowOnDevice: true)
 
             Toggle(isOn: $store.presolveAnswers) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -382,8 +413,10 @@ struct SettingsView: View {
 
     /// 单独给某项用途选模型：先选服务商，再选模型；不选则跟随当前模型
     private func modelOverride(_ title: String, providerID: Binding<String?>, model: Binding<String>,
-                               resolved: ProviderConfig?, recommend: ModelBrowser.Recommend = .checking) -> some View {
-        ModelOverrideRows(title: title, providerID: providerID, model: model, resolved: resolved, recommend: recommend)
+                               resolved: ProviderConfig?, recommend: ModelBrowser.Recommend = .checking,
+                               allowOnDevice: Bool = false) -> some View {
+        ModelOverrideRows(title: title, providerID: providerID, model: model, resolved: resolved, recommend: recommend,
+                          allowOnDevice: allowOnDevice)
     }
 
     // MARK: - 备份与迁移
@@ -561,7 +594,7 @@ struct ExportView: View {
                                     .foregroundStyle(selectedBoards.contains(board.id) ? Color.accentColor : Color.secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(board.title).foregroundStyle(.primary)
-                                    Text("\(board.notes.count) 张便签").font(.caption).foregroundStyle(.secondary)
+                                    Text("\(board.notes.count) 条对话").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -724,7 +757,7 @@ struct ProviderEditView: View {
         let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, !model.isEmpty else { return false }
         let changed = key != startKey || model != startModel
-        return changed || store.activeProvider?.hasKey != true
+        return changed || store.activeProvider?.isUsable != true
     }
 
     var body: some View {
@@ -763,6 +796,7 @@ struct ProviderEditView: View {
                 startKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
                 startModel = config?.model.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             }
+            if config?.isOnDevice == true { store.refreshOnDeviceStatus() }
         }
         .onChange(of: config) { persist() }
         .onDisappear(perform: persist)
@@ -770,6 +804,82 @@ struct ProviderEditView: View {
 
     @ViewBuilder
     private func content(_ c: Binding<ProviderConfig>) -> some View {
+        if c.wrappedValue.isOnDevice {
+            onDeviceContent(c.wrappedValue)
+        } else {
+            cloudContent(c)
+        }
+    }
+
+    /// Apple 端侧模型：没有 Key、接口和模型列表可填，只说明现在能不能用、能做什么
+    @ViewBuilder
+    private func onDeviceContent(_ p: ProviderConfig) -> some View {
+        let status = store.onDeviceStatus
+        let usable = status == .available
+        Section {
+            Label(status.message, systemImage: usable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(usable ? Color.green : Color.orange)
+                // 模型还在下载：停在这一页时隔几秒再查一次，下好了这里自己变成“可以使用”
+                .task(id: status) {
+                    while status == .modelNotReady, !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        store.refreshOnDeviceStatus()
+                    }
+                }
+            if usable {
+                let sees = p.canSeeImages
+                Label(sees ? L("在这台 iPad 上能看手写和图片。") : L("在这台 iPad 上不能看手写和图片：只能检查打字的作答。"),
+                      systemImage: sees ? "eye" : "eye.slash")
+            }
+            if AILanguage.isCantonese {
+                Label("端侧模型不会粤语：AI 回答语言是粤语时，它用繁体书面语回答。", systemImage: "character.bubble")
+            }
+            if usable && !OnDevice.supportsAnswerLanguage {
+                // 先说，不要等发了请求才报错
+                Label(L("端侧模型不支持现在的回答语言。可以在设置里换一种 AI 回答语言，或者换成云端模型。"), systemImage: "character.bubble")
+                    .foregroundStyle(.orange)
+            }
+            if store.activeProviderID == providerID, let grading = store.gradingProvider, !grading.isOnDevice {
+                // “当前使用”是端侧模型，但检查与提示单独选了云端的（套用过模型组合就会这样）：检查时作答还是会发出去，要说清楚
+                Label(String(format: L("检查与提示现在单独用 %@（云端），检查时作答仍会发送给它。想让检查也在本机进行，把检查与提示模型改成“跟随当前模型”。"), grading.name),
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Button(L("改成跟随当前模型")) { store.gradingProviderID = nil }
+            }
+        } header: {
+            Text("状态")
+        } footer: {
+            Text(p.note)
+        }
+
+        Section {
+            Button {
+                persist()
+                store.activeProviderID = providerID
+            } label: {
+                Label(store.activeProviderID == providerID ? L("正在使用") : L("设为当前使用"), systemImage: "checkmark.circle")
+            }
+            .disabled(store.activeProviderID == providerID)
+
+            Button {
+                test()
+            } label: {
+                HStack {
+                    Label("测试连接", systemImage: "bolt.horizontal")
+                    if testing { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(testing)
+            if let testResult {
+                Text(testResult).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        } footer: {
+            Text("可以用来检查作答（同时给提示和下一步）、有疑问、圈出来问、继续对话、看完整答案、白板和周报。导入题目、生成笔记、出新题内容长、要求高，需要云端模型。端侧模型一次能读的内容有限，推理也不如云端的旗舰模型，难题可能判错。")
+        }
+    }
+
+    @ViewBuilder
+    private func cloudContent(_ c: Binding<ProviderConfig>) -> some View {
         Section {
             // 用普通输入框：SecureField 会让系统误以为是网站密码并弹出“保存密码”
             TextField("粘贴 API Key", text: $apiKey)
@@ -828,7 +938,7 @@ struct ProviderEditView: View {
             if c.wrappedValue.isCustom {
                 TextField("名称", text: c.name)
                 Picker("接口格式", selection: c.apiProtocol) {
-                    ForEach(APIProtocol.allCases) { Text($0.displayName).tag($0) }
+                    ForEach(APIProtocol.network) { Text($0.displayName).tag($0) }
                 }
             } else {
                 LabeledContent("接口格式", value: c.wrappedValue.apiProtocol.displayName)
@@ -917,12 +1027,23 @@ struct ProviderEditView: View {
         testResult = nil
         Task {
             defer { testing = false }
+            // 端侧模型没有“连接”：先看现在能不能用，能用再让它真的回答一句
+            var prefix = "✅ "
+            if config.isOnDevice {
+                store.refreshOnDeviceStatus()
+                let status = OnDevice.status
+                guard status == .available else {
+                    testResult = "❌ " + status.message
+                    return
+                }
+                prefix += status.message + "\n"
+            }
             do {
                 let reply = try await LLMClient(config: config, apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines)).complete(
                     system: Tutor.pick("你是一个助手。", "You are an assistant."),
                     messages: [LLMMessage(role: .user, parts: [.text(Tutor.pick("请只回复四个字：连接成功", "Reply with exactly two words: Connection successful"))])],
                     options: RequestOptions(responseTimeout: LLMClient.quickTimeout))
-                testResult = "✅ " + reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                testResult = prefix + reply.trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
                 testResult = "❌ " + error.localizedDescription
             }
@@ -938,14 +1059,17 @@ struct ModelOverrideRows: View {
     @Binding var model: String
     let resolved: ProviderConfig?
     var recommend: ModelBrowser.Recommend = .checking
+    /// 这项用途能不能选 Apple 端侧模型：只有“检查与提示”可以，出新题、整理笔记它做不了
+    var allowOnDevice = false
 
     init(title: String, providerID: Binding<String?>, model: Binding<String>,
-         resolved: ProviderConfig?, recommend: ModelBrowser.Recommend = .checking) {
+         resolved: ProviderConfig?, recommend: ModelBrowser.Recommend = .checking, allowOnDevice: Bool = false) {
         self.title = title
         self._providerID = providerID
         self._model = model
         self.resolved = resolved
         self.recommend = recommend
+        self.allowOnDevice = allowOnDevice
     }
 
     var body: some View {
@@ -957,12 +1081,21 @@ struct ModelOverrideRows: View {
                 if let p = store.providers.first(where: { $0.id == id }) { model = p.model }
             })) {
             Text("跟随当前模型").tag("")
-            ForEach(ProviderCatalog.displayOrder(store.providers.filter(\.hasKey))) { p in
+            // 已经选了端侧模型、后来它用不了了（比如关掉了 Apple Intelligence）：仍然列出来，不然这一行会显示成空白
+            ForEach(ProviderCatalog.displayOrder(store.providers.filter {
+                $0.isOnDevice ? allowOnDevice && ($0.isUsable || $0.id == providerID) : $0.hasKey
+            })) { p in
                 Text(p.name).tag(p.id)
             }
         }
 
-        if let id = providerID, let p = store.providers.first(where: { $0.id == id }) {
+        if let id = providerID, let p = store.providers.first(where: { $0.id == id }), p.isOnDevice {
+            // 端侧模型只有一个，不用选模型；用不了时说明原因（这时检查会报这句原因，不会悄悄改用云端）
+            if store.onDeviceStatus != .available {
+                Label(store.onDeviceStatus.message, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        } else if let id = providerID, let p = store.providers.first(where: { $0.id == id }) {
             NavigationLink {
                 ModelBrowser(title: title, models: p.allModels, selection: $model, favorites: favorites(for: p.id),
                              recommend: recommend)
@@ -1157,6 +1290,7 @@ struct StorageLocationSection: View {
 
 /// 设置首页的一行：今天和本月用了多少 token、花了多少钱
 private struct UsageSummaryRow: View {
+    @EnvironmentObject var store: AppStore
     @ObservedObject private var log = UsageLog.shared
 
     var body: some View {
@@ -1167,12 +1301,14 @@ private struct UsageSummaryRow: View {
             Text("今天 \(UsageView.summary(today))　本月 \(UsageView.summary(month))")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .task { if !log.days.isEmpty { OnlinePrices.shared.refreshIfNeeded() } }
+        // 一个 Key 都没填（只用 Apple 端侧模型）时不去网上拿价格：本机的用量不花钱，App 也不用联网
+        .task { if !log.days.isEmpty, store.providers.contains(where: \.hasKey) { OnlinePrices.shared.refreshIfNeeded() } }
     }
 }
 
 /// 用量明细：按时间段合计，每个模型一行；点模型可以填价格
 struct UsageView: View {
+    @EnvironmentObject var store: AppStore
     @ObservedObject private var log = UsageLog.shared
     @State private var period: Period = .month
     @State private var confirmClear = false
@@ -1251,7 +1387,7 @@ struct UsageView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(model).font(.body.weight(.medium)).lineLimit(1)
+                                Text(ProviderCatalog.modelLabel(model)).font(.body.weight(.medium)).lineLimit(1)
                                 Spacer()
                                 Text(rowCost.missing && rowCost.amounts.values.allSatisfy { $0 == 0 }
                                      ? L("未填价格") : UsageLog.format(rowCost.amounts) + (rowCost.missing ? "+" : ""))
@@ -1263,6 +1399,9 @@ struct UsageView: View {
                             if provider == "openrouter" && found == nil && rowCost.amounts.values.contains(where: { $0 > 0 }) {
                                 Text("OpenRouter 报回来的实际扣费")
                                     .font(.caption2).foregroundStyle(.tertiary)
+                            } else if let found, found.source == .onDevice {
+                                Text(found.source.label)
+                                    .font(.caption2).foregroundStyle(.tertiary)
                             } else if let found {
                                 let price = found.price
                                 Text("\(price.symbol)\(Self.number(price.input)) / \(price.symbol)\(Self.number(price.output)) 每百万 token（输入 / 输出）· \(found.source.label)")
@@ -1271,6 +1410,8 @@ struct UsageView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    // 端侧模型不花钱，没有价格可填：这一行点不开
+                    .allowsHitTesting(provider != ProviderCatalog.onDeviceID)
                 }
             } header: {
                 Text("按模型")
@@ -1303,7 +1444,7 @@ struct UsageView: View {
             }
         }
         .navigationTitle("用量和费用")
-        .task { OnlinePrices.shared.refreshIfNeeded() }
+        .task { if store.providers.contains(where: \.hasKey) { OnlinePrices.shared.refreshIfNeeded() } }
         .confirmationDialog("清空所有用量记录？", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("清空", role: .destructive) { log.clear() }
         } message: {

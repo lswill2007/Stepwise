@@ -396,26 +396,31 @@ enum PaperStyle: String, Codable, CaseIterable, Identifiable {
     static let spacing: CGFloat = 28
 }
 
-/// AI 白板：一大张可以随便写的纸。写下题目和解答，框选一部分发给 AI 检查，回复以便签浮在画布上
+/// AI 白板：一大张可以随便写的纸。写下题目和解答（也可以拍照导入题目，排好版贴在纸上），
+/// 圈出一部分发给 AI 检查或提问，回复都在右边的对话栏里
 struct Whiteboard: Codable, Identifiable, Equatable {
     var id = UUID()
     var title: String
     var createdAt = Date()
     var paper: PaperStyle = .dots
-    /// AI 的回复（便签），按发出的先后
+    /// 对话栏里的每一条（圈出来检查、提问、重新批改、接着问），按发出的先后。
+    /// 以前是浮在画布上的便签，所以叫 notes；旧版本读到的还是便签
     var notes: [BoardNote] = []
-    /// 隐藏所有便签（随时可以再显示）
+    /// 收起对话栏（以前是隐藏所有便签）
     var notesHidden = false
     /// 所在的文件夹；nil 表示放在最外层（旧数据没有）
     var folderID: UUID?
+    /// 拍照导入、贴在纸上的题目（旧数据没有）
+    var questions: [BoardQuestion]?
 }
 
-/// 白板上的一组便签：框选一处发给 AI，回复写在一张便签上，指出的问题按行号在旁边列出
+/// 对话栏里的一条：圈出一处发给 AI（检查或提问），或者对之前的一处重新批改、接着问。
+/// 指出的问题按行号列在回复下面，画布上对应的那一行画红色波浪线
 struct BoardNote: Codable, Identifiable, Equatable {
     var id = UUID()
-    /// 框住的地方（画布坐标）
+    /// 问的是哪一块地方（画布坐标）
     var region: InkRegion
-    /// 便签左上角（画布坐标），可以拖动
+    /// 以前便签的左上角（画布坐标）。现在没用了，照样写上，旧版本才读得出来
     var x: Double
     var y: Double
     /// 自己问的问题；nil 表示“检查”
@@ -424,15 +429,46 @@ struct BoardNote: Codable, Identifiable, Equatable {
     var verdict: String?
     var text = ""
     var comments: [BoardComment] = []
-    /// 收起成一个小图标
+    /// 以前便签收起成一个小图标。现在没用了，照样写上
     var minimized = false
     var createdAt = Date()
     var model: String?
-    /// 拖右下角放大、缩小的倍数（连字一起）；nil 为原来的大小
+    /// 以前便签放大、缩小的倍数。现在没用了
     var scale: Double?
+
+    // 以下是对话栏加的，都是可选的：旧数据没有
+
+    /// 怎么来的（BoardNoteKind 的 rawValue）；nil 是圈出来的
+    var kind: String?
+    /// 重新批改、接着问的是哪一处（那一处第一次圈出来的那条）
+    var about: UUID?
+    /// 问的时候一起发给 AI 的、贴在纸上的哪道题
+    var questionID: UUID?
 }
 
-/// 便签里指出的一处：第几行（发给 AI 的图片左边印的行号）和那一行在画布上的位置
+/// 对话栏里一条是怎么来的
+enum BoardNoteKind: String {
+    /// 在白板上圈出一处
+    case circle
+    /// 对之前圈过的一处重新批改（按现在的笔迹）
+    case recheck
+    /// 在对话栏里打字接着问
+    case followUp
+}
+
+/// 拍照导入、贴在白板纸上的题目：一次导入的都排在这一块里，跟着纸滚动、缩放
+struct BoardQuestion: Codable, Identifiable, Equatable {
+    var id = UUID()
+    /// 左上角和宽度（纸的坐标）；高度按排版量出来
+    var x: Double
+    var y: Double
+    var width: Double
+    /// 识别出来的题：题号、题目（标准 LaTeX）、共用题干、裁出来的图、原题上印的答案
+    var items: [Question]
+    var createdAt = Date()
+}
+
+/// 回复里指出的一处：第几行（发给 AI 的图片左边印的行号）和那一行在画布上的位置
 struct BoardComment: Codable, Equatable {
     var line: Int
     var note: String

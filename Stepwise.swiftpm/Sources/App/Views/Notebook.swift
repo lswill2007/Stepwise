@@ -286,6 +286,12 @@ struct NotebookView: View {
                 scroll(proxy, to: id, animated: true)
             }
         }
+        // 示例题（演示）、又没有可用的模型：顶上一条说明，点“检查”放的是预先录好的批改。
+        // 加在滚动页面的外面：里面量“导航栏下面那一条线”时，这一条也算在内
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // 按页面上的题看，不按题集：收藏里打开的示例题点“检查”放的也是录好的
+            if store.noModelUsable, items.contains(where: { Demo.isDemoQuestion($0.qID) }) { DemoBanner() }
+        }
         .scrollDismissesKeyboard(.interactively)
         // 量的是外面给的宽度，不是里面内容的宽度：内容按上次量到的宽度排，页面变窄（左栏拉出来）时
         // 内容还是宽的，滚动视图跟着内容一样宽，量到的宽度就一直不变 —— 页面卡在原来的宽度，被挤出屏幕、整体歪到一边
@@ -570,6 +576,8 @@ struct QuestionBlock: View {
     @State private var showTyping = false
     /// 问一句再去掉 AI 画的示意图
     @State private var confirmRemoveFigure = false
+    /// 这一块出现时示例题（演示）是第几份（AppStore.demoGeneration）
+    @State private var demoGeneration: Int?
     /// 打字框正在输入（键盘开着）
     @FocusState private var typing: Bool
 
@@ -689,6 +697,7 @@ struct QuestionBlock: View {
     }
 
     private func onAppear(_ q: Question) {
+        if demoGeneration == nil { demoGeneration = store.demoGeneration }
         if !loaded {
             draft = q.draftAnswer
             loaded = true
@@ -1017,7 +1026,7 @@ struct QuestionBlock: View {
         withAnimation(.easeOut(duration: 0.2)) { showNudge = false }
         saveDraft()
         model.saveNow()
-        store.check(setID, qID, answer: draft, handwriting: model.exportJPEG())
+        store.check(setID, qID, answer: draft, handwriting: model.exportJPEG(), rows: model.exportRows())
     }
 
     // MARK: 停笔太久
@@ -1080,6 +1089,8 @@ struct QuestionBlock: View {
     }
 
     private func saveDraft() {
+        // 示例题重新加入以后，旧页面离开时不再存：同一个题号已经是新的一份，打的字不能写回去
+        if Demo.isDemoQuestion(qID), let demoGeneration, demoGeneration != store.demoGeneration { return }
         let text = draft
         store.mutate(setID, qID) { q in
             if q.draftAnswer != text { q.draftAnswer = text }
@@ -1555,8 +1566,10 @@ struct MarginNotes: View {
     @ViewBuilder
     private func timing(_ message: ChatMessage) -> some View {
         if store.showTiming, let duration = message.duration {
-            Text(String(format: duration < 10 ? L("%.1f 秒") : L("%.0f 秒"), duration))
-                .font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
+            let seconds = String(format: duration < 10 ? L("%.1f 秒") : L("%.0f 秒"), duration)
+            // 预先录好的批改（演示，Demo.swift）在用时后面写明，有了可用的模型、顶上的说明不在了也看得出来
+            Text(message.model == Demo.modelID ? seconds + " · " + Demo.modelLabel : seconds)
+                .font(.caption2).monospacedDigit().foregroundStyle(.tertiary).lineLimit(1)
         }
     }
 

@@ -90,7 +90,7 @@ struct MessageRow: View {
     private var timingText: String? {
         guard store.showTiming, let duration = message.duration else { return nil }
         let seconds = String(format: duration < 10 ? "%.1f" : "%.0f", duration)
-        if let model = message.model, !model.isEmpty { return String(localized: "用时 \(seconds) 秒 · \(model)") }
+        if let model = message.model.map(ProviderCatalog.modelLabel), !model.isEmpty { return String(localized: "用时 \(seconds) 秒 · \(model)") }
         return String(localized: "用时 \(seconds) 秒")
     }
 

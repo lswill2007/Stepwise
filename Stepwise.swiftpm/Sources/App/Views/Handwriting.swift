@@ -1458,6 +1458,8 @@ final class HandwritingModel: ObservableObject {
 
     /// 笔迹属于哪道题；为 nil 时不保存
     private let questionID: UUID?
+    /// 建的时候这份笔迹是第几版（DrawingStore.epoch）：示例题重新加入以后版本变了，这一块就不再存盘
+    private let epoch: Int
     private var pendingSave: DispatchWorkItem?
     /// 上次存盘以后笔迹改过（离开页面、退后台时只存改过的，不把打开过的每一块都重新编码一遍）
     private var unsaved = false
@@ -1470,6 +1472,7 @@ final class HandwritingModel: ObservableObject {
     init(questionID: UUID?, tools: InkTools) {
         self.questionID = questionID
         self.tools = tools
+        epoch = questionID.map(DrawingStore.epoch) ?? 0
         // 恢复这道题上次写的笔迹
         if let questionID, let data = DrawingStore.load(questionID), let saved = try? PKDrawing(data: data) {
             drawing = saved
@@ -1677,7 +1680,7 @@ final class HandwritingModel: ObservableObject {
         pendingSave?.cancel()
         pendingSave = nil
         unsaved = false
-        guard let questionID else { return }
+        guard let questionID, DrawingStore.epoch(questionID) == epoch else { return }
         let toSave = storedDrawing ?? drawing
         DrawingStore.saveInBackground(for: questionID) { toSave.strokes.isEmpty ? nil : toSave.dataRepresentation() }
     }
@@ -1738,6 +1741,16 @@ final class HandwritingModel: ObservableObject {
         }
         canvasGeneration += 1
         saveNow()
+    }
+
+    /// exportJPEG() 导出的图片左边印的行号范围（从第一行有笔迹的到最后一行）；没有笔迹时是 nil。
+    /// 端侧模型标错的行只认这个范围里的（行号是它从图上读的，读错成别的数就不标）
+    func exportRows(highlight: CGRect? = nil) -> ClosedRange<Int>? {
+        guard !drawing.strokes.isEmpty else { return nil }
+        var content = drawing.bounds
+        if let highlight { content = content.union(highlight) }
+        let firstRow = RuledPaper.row(at: content.minY)
+        return firstRow...max(firstRow, RuledPaper.row(at: content.maxY))
     }
 
     /// 导出发给 AI 的手写图片：左边印上行号、画上横线，AI 才能说出错在哪一行。
@@ -3274,6 +3287,7 @@ final class HandwritingModel: ObservableObject {
     func inkParts(inRow row: Int) -> [ClosedRange<CGFloat>] { [] }
     func inkColumns(inRow row: Int) -> [(column: Int, range: ClosedRange<CGFloat>)] { [] }
     static func partLetter(_ part: Int) -> String { "" }
+    func exportRows(highlight: CGRect? = nil) -> ClosedRange<Int>? { nil }
     func exportJPEG(highlight: CGRect? = nil) -> Data? { nil }
     func shiftStrokes(below y: CGFloat, by dy: CGFloat) {}
 }

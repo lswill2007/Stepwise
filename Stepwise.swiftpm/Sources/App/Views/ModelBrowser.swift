@@ -25,10 +25,15 @@ struct ModelBrowser: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return models.filter { m in
             (showNonChat || !ModelInfo.isNonChat(m))
-                && (!visionOnly || ModelInfo.likelyVision(m))
+                && (!visionOnly || Self.seesImages(m))
                 && (family == nil || ModelInfo.family(m) == family)
                 && (q.isEmpty || m.lowercased().contains(q))
         }
+    }
+
+    /// “看图”标记：云端模型按名称推测；Apple 端侧模型按这台设备实际能不能看图（和 ProviderConfig.canSeeImages 是同一个来源）
+    static func seesImages(_ model: String) -> Bool {
+        model == ProviderCatalog.onDeviceID ? OnDevice.canSeeImages : ModelInfo.likelyVision(model)
     }
 
     /// 列表里实际出现的厂商（用于筛选按钮）
@@ -154,12 +159,12 @@ struct ModelBrowser: View {
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.tint)
                         .opacity(model == selection ? 1 : 0)
-                    Text(model)
+                    Text(ProviderCatalog.modelLabel(model))
                         .font(.body.monospaced())
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(.primary)
-                    if ModelInfo.likelyVision(model) {
+                    if Self.seesImages(model) {
                         Text("看图").font(.caption).foregroundStyle(.secondary)
                     }
                     if ModelInfo.likelyFast(model) {

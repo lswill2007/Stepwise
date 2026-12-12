@@ -43,7 +43,8 @@ struct LibraryBackup: Codable {
         if keepAll { needed = allFolders }
         self.folders = needed.isEmpty ? nil : needed
         var images: [String: Data] = [:]
-        for id in sets.flatMap(Self.imageIDs) {
+        // 题集的图，和白板上拍照导入的题目的图
+        for id in sets.flatMap(Self.imageIDs) + boards.flatMap({ $0.boardQuestions.flatMap(\.imageIDs) }) {
             images[id] = ImageStore.load(id)
         }
         self.images = images
@@ -263,6 +264,26 @@ extension AppStore {
             }
             if let data = backup.drawings[oldID.uuidString], !DrawingStore.exists(board.id) {
                 DrawingStore.save(data, for: board.id)
+            }
+            // 拍照导入的题目的图：文件名本身是 UUID，本机已有同名文件就是同一张图。
+            // 文件名不像正常的（备份文件被改过，比如带了“../”）就另存一个新名字，题目里跟着换；没有图的去掉
+            var renamed: [String: String] = [:]
+            for id in Set(board.boardQuestions.flatMap(\.imageIDs)) {
+                if Self.isSafeFileName(id) {
+                    if !ImageStore.exists(id), let data = backup.images[id] { ImageStore.save(data, id: id) }
+                } else if let data = backup.images[id] {
+                    renamed[id] = ImageStore.save(data)
+                }
+            }
+            if var blocks = board.questions {
+                for i in blocks.indices {
+                    for j in blocks[i].items.indices {
+                        blocks[i].items[j].imageIDs = blocks[i].items[j].imageIDs.compactMap { id in
+                            Self.isSafeFileName(id) ? id : renamed[id]
+                        }
+                    }
+                }
+                board.questions = blocks
             }
             importedBoards.append(board)
         }

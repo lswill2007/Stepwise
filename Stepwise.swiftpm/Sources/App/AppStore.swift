@@ -75,6 +75,8 @@ final class AppStore: ObservableObject {
     /// 现在展开着完整答案的那道题。刚看完答案、或点了“再看答案”时设上；
     /// 离开这道题（翻到别的题、换题集）就清掉，回来时答案先盖住，免得重做时照着抄
     @Published var openSolutionQuestion: UUID?
+    /// 示例题（演示，见 Demo.swift）重新加入了几次：每加一次，它的做题页整个重建，手写区重新读自带的笔迹
+    @Published var demoGeneration = 0
 
     // MARK: 笔记
     /// 笔记模式的文档，单独存在 notes.json
@@ -85,9 +87,12 @@ final class AppStore: ObservableObject {
     /// AI 白板，单独存在 boards.json
     @Published var boards: [Whiteboard] = [] { didSet { scheduleBoardsSave() } }
     @Published var selectedBoardID: UUID? { didSet { rememberOpened() } }
-    /// 正在回复的便签（白板 id → 便签 id）；每块白板同时只问一处
+    /// 正在回复的那一条（白板 id → 对话栏里那一条的 id）；每块白板同时只问一处
     @Published var boardJobs: [UUID: UUID] = [:]
     var boardTasks: [UUID: Task<Void, Never>] = [:]
+    /// 正在识别拍照导入的题目（白板 id → 开始的时间）；每块白板同时只导入一次
+    @Published var boardImports: [UUID: Date] = [:]
+    var boardImportTasks: [UUID: Task<Void, Never>] = [:]
     private var boardsSaveTask: Task<Void, Never>?
     /// 正在生成或回答的笔记（每篇笔记同时只有一个）
     @Published var noteJobs: [UUID: NoteJob] = [:]
@@ -187,9 +192,20 @@ final class AppStore: ObservableObject {
         didSet { UserDefaults.standard.set(activeProviderID, forKey: "activeProvider"); saveSettingsFile() }
     }
 
+    /// Apple 端侧模型现在能不能用。ProviderConfig.isUsable 自己会现查；这里存一份是为了状态变了界面能跟着刷新
+    /// （启动时、回到前台、打开设置时各查一次）
+    @Published private(set) var onDeviceStatus: OnDeviceStatus = OnDevice.status
+
+    func refreshOnDeviceStatus() {
+        let now = OnDevice.status
+        if now != onDeviceStatus { onDeviceStatus = now }
+    }
+
     // MARK: 运行状态
     @Published var pending: [UUID: PendingReply] = [:]
     @Published var errorMessage: String?
+    /// 演示模式下点了没有录的功能（有疑问、看答案…）：一句说明。不是出错，不放进 errorMessage（那个弹窗的标题是“出错了”）
+    @Published var demoNotice: String?
 
     // MARK: 数据发送同意
     /// 是否已同意把题目和作答发送给第三方 AI 服务商（nil 表示还没选择过）
@@ -271,14 +287,18 @@ final class AppStore: ObservableObject {
     private var presolveFailedAt: [UUID: Date] = [:]
 
     /// 实际用于批改和提示的服务商（已填 Key 且选了模型才生效）
-    var gradingProvider: ProviderConfig? { overrideProvider(id: gradingProviderID, model: gradingModel) }
+    var gradingProvider: ProviderConfig? { overrideProvider(id: gradingProviderID, model: gradingModel, allowOnDevice: true) }
     /// 实际用于出新题的服务商
     var questionProvider: ProviderConfig? { overrideProvider(id: questionProviderID, model: questionModel) }
     /// 实际用于生成笔记的服务商
     var noteProvider: ProviderConfig? { overrideProvider(id: noteProviderID, model: noteModel) }
 
-    private func overrideProvider(id: String?, model: String) -> ProviderConfig? {
-        guard let id, var config = providers.first(where: { $0.id == id }), config.hasKey else { return nil }
+    /// allowOnDevice：只有“检查与提示”可以单独选 Apple 端侧模型；出新题、整理笔记端侧模型做不了，选了也不算
+    private func overrideProvider(id: String?, model: String, allowOnDevice: Bool = false) -> ProviderConfig? {
+        guard let id, var config = providers.first(where: { $0.id == id }), config.isUsable,
+              allowOnDevice || !config.isOnDevice else { return nil }
+        // 端侧模型只有一个，不看单独填的模型名
+        if config.isOnDevice { return config }
         let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { return nil }
         config.model = model
@@ -570,7 +590,7 @@ final class AppStore: ObservableObject {
     // MARK: - 储存位置
 
     /// AI 正在回复、生成笔记或在后台求解（这时不能换储存位置）
-    var hasBackgroundWork: Bool { !pending.isEmpty || !noteJobs.isEmpty || !presolving.isEmpty || !boardJobs.isEmpty }
+    var hasBackgroundWork: Bool { !pending.isEmpty || !noteJobs.isEmpty || !presolving.isEmpty || !boardJobs.isEmpty || !boardImports.isEmpty }
 
     enum LocationChange {
         /// 目标是空的：把当前数据复制过去
@@ -676,7 +696,8 @@ final class AppStore: ObservableObject {
     /// 用最新的预设补齐（升级后新增的服务商、新增的预设模型）
     private static func mergedWithPresets(_ saved: [ProviderConfig]) -> [ProviderConfig] {
         var merged: [ProviderConfig] = ProviderCatalog.presets.map { preset in
-            guard var old = saved.first(where: { $0.id == preset.id }) else { return preset }
+            // 端侧模型没有可改的设置，一直用预设
+            guard !preset.isOnDevice, var old = saved.first(where: { $0.id == preset.id }) else { return preset }
             old.presetModels = preset.presetModels
             // 名称和说明跟着预设（界面语言换了，名称跟着换）
             old.name = preset.name
@@ -708,7 +729,7 @@ final class AppStore: ObservableObject {
         guard DataLocation.isCustom, !loading, !settingsFileBlocked else { return }
         var keys: [String: String] = [:]
         for p in providers where p.hasKey { keys[p.id] = p.apiKey }
-        let file = SettingsFile(providers: providers, apiKeys: keys, activeProviderID: activeProviderID,
+        let file = SettingsFile(providers: Self.storable(providers), apiKeys: keys, activeProviderID: activeProviderID,
                                 gradingProviderID: gradingProviderID, gradingModel: gradingModel,
                                 questionProviderID: questionProviderID, questionModel: questionModel,
                                 noteProviderID: noteProviderID, noteModel: noteModel, quickGrading: quickGrading,
@@ -851,8 +872,12 @@ final class AppStore: ObservableObject {
         NotificationCenter.default.post(name: .stepwisePreferencesRestored, object: nil)
     }
 
+    /// 存盘用的服务商列表：不含 Apple 端侧模型。它没有可存的设置，读的时候 mergedWithPresets 会补回来；
+    /// 存进去的话，旧版本（不认识 onDevice 这个接口格式）会整份读不出来
+    private static func storable(_ list: [ProviderConfig]) -> [ProviderConfig] { list.filter { !$0.isOnDevice } }
+
     private func saveProviders() {
-        if let data = try? JSONEncoder().encode(providers) {
+        if let data = try? JSONEncoder().encode(Self.storable(providers)) {
             UserDefaults.standard.set(data, forKey: "providers")
         }
     }
@@ -976,8 +1001,24 @@ final class AppStore: ObservableObject {
 
     /// 先和检查、提示用的服务商建好网络连接（不发送任何内容），之后的请求复用这条连接，少等一次握手
     func warmUpGrading() {
-        guard aiConsent == true, let config = gradingProvider ?? activeProvider, config.hasKey else { return }
+        guard aiConsent == true, !gradingWaitsForOnDevice, let config = gradingProvider ?? activeProvider, config.isUsable else { return }
         LLMClient.warmUp(config)
+    }
+
+    /// “检查与提示”单独选了 Apple 端侧模型，而它现在用不了（关掉了 Apple Intelligence、模型被系统卸掉还没下好）。
+    /// 这时不能像别的服务商那样退回“当前使用”的模型：那多半是云端的，手写就被悄悄发出去了
+    private var gradingWaitsForOnDevice: Bool {
+        guard let id = gradingProviderID, let p = providers.first(where: { $0.id == id }) else { return false }
+        return p.isOnDevice && !p.isUsable
+    }
+
+    /// 一个 Key 都没填时要不要带去设置。端侧模型能用就直接把它设成“当前使用”，不用去设置——
+    /// 不然当前使用的还是没填 Key 的默认服务商，第一次点检查就报“还没有填写 Key”。填过 Key 的不受影响
+    func needsProviderSetup() -> Bool {
+        guard !providers.contains(where: \.hasKey), activeProvider?.isUsable != true else { return false }
+        guard let local = providers.first(where: { $0.isOnDevice && $0.isUsable }) else { return true }
+        activeProviderID = local.id
+        return false
     }
 
     func makeClient(for purpose: RequestPurpose = .chat) throws -> LLMClient {
@@ -986,17 +1027,38 @@ final class AppStore: ObservableObject {
             showConsent = true
             throw ConsentRequired()
         }
-        if purpose.isGrading, let grading = gradingProvider {
-            return LLMClient(config: grading, apiKey: grading.apiKey)
+        var chosen: ProviderConfig?
+        if purpose.isGrading {
+            if gradingWaitsForOnDevice { throw LLMError(message: OnDevice.status.message) }
+            chosen = gradingProvider
         }
-        if purpose == .newQuestion || purpose == .presolve, let question = questionProvider {
-            return LLMClient(config: question, apiKey: question.apiKey)
-        }
-        if purpose == .note, let note = noteProvider {
-            return LLMClient(config: note, apiKey: note.apiKey)
-        }
-        guard let config = activeProvider else { throw LLMError(message: L("请先在设置里选择一个模型服务商。")) }
+        if purpose == .newQuestion || purpose == .presolve { chosen = questionProvider }
+        if purpose == .note { chosen = noteProvider }
+        guard let config = chosen ?? activeProvider else { throw LLMError(message: L("请先在设置里选择一个模型服务商。")) }
+        // 拆分题目、生成笔记、出新题、预先求解：内容长、要求高，端侧模型做不了。明确说出来，不悄悄失败
+        if config.isOnDevice, Self.cloudOnly.contains(purpose) { throw Self.needsCloud(for: purpose) }
         return LLMClient(config: config, apiKey: config.apiKey)
+    }
+
+    /// 只能用云端模型的用途
+    private static let cloudOnly: Set<RequestPurpose> = [.split, .note, .newQuestion, .presolve]
+    /// 按用途说清楚去哪里改：导入题目只跟“当前使用”走，出新题、整理笔记还可以在设置里单独选
+    static func needsCloud(for purpose: RequestPurpose) -> LLMError {
+        switch purpose {
+        case .newQuestion, .presolve:
+            return LLMError(message: L("出新题需要云端模型。可以在“设置 → 做题”里给“出新题模型”选一个云端模型，或者把“当前使用”换成云端服务商。"))
+        case .note:
+            return LLMError(message: L("整理笔记需要云端模型。可以在“设置 → 笔记”里给“整理笔记模型”选一个云端模型，或者把“当前使用”换成云端服务商。"))
+        default:
+            return LLMError(message: L("导入题目需要云端模型。请把“当前使用”换成一家云端服务商。"))
+        }
+    }
+    /// 端侧模型看不了图、而这次要看手写时。模型本身就用不了（系统太旧、没开 Apple Intelligence…）时“看不了图”只是结果，
+    /// 要说真正的原因，不然会以为打字就能用
+    static var cannotSeeHandwriting: LLMError {
+        let status = OnDevice.status
+        guard status == .available else { return LLMError(message: status.message) }
+        return LLMError(message: L("端侧模型在这台设备上不能看手写。可以打字作答，或者换成云端模型。"))
     }
 
     // MARK: - 题库访问
@@ -1148,7 +1210,8 @@ final class AppStore: ObservableObject {
     func presolve(_ setID: UUID, _ ids: [UUID]) {
         guard presolveAnswers, aiConsent == true else { return }
         let todo = ids.filter { id in
-            guard let q = question(setID, id), !presolving.contains(id) else { return false }
+            // 示例题（演示）自带参考答案，从不预先求解
+            guard let q = question(setID, id), !presolving.contains(id), !Demo.isDemoQuestion(id) else { return false }
             if let failed = presolveFailedAt[id], Date().timeIntervalSince(failed) < 300 { return false }
             return (q.referenceAnswer ?? "").isEmpty && q.aiAnswer == nil
         }
@@ -1198,7 +1261,8 @@ final class AppStore: ObservableObject {
 
     /// 检查：对了、哪一步错了、还是没做完，都由这一个按钮来。错了说错在哪和接下来怎么改，
     /// 没做完（包括还没动笔）说下一步怎么写——以前的“求助”“下一步”都并到这里
-    func check(_ setID: UUID, _ qID: UUID, answer: String, handwriting: Data?) {
+    /// rows：手写图片左边印的行号范围（HandwritingModel.exportRows），端侧模型标错的行只认这个范围里的
+    func check(_ setID: UUID, _ qID: UUID, answer: String, handwriting: Data?, rows: ClosedRange<Int>? = nil) {
         let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         let empty = answer.isEmpty && handwriting == nil
         var prompt: String
@@ -1211,9 +1275,14 @@ final class AppStore: ObservableObject {
         }
         let imageIDs = handwriting.map { [ImageStore.save($0)] } ?? []
         let message = ChatMessage(role: .user, kind: .submission, text: empty ? L("还没动笔") : answer, prompt: prompt, imageIDs: imageIDs)
+        // 演示模式（放录好的批改）：之后不去笔记里找相关的知识点，那要问模型
+        let demo = demoPlaybackActive(for: qID)
 
         run(setID, qID, userMessage: message, replyKind: .verdictWrong, purpose: .check,
-            transcribe: handwriting, waitingLabel: empty ? L("正在想怎么开始…") : nil) { [weak self] full in
+            transcribe: handwriting, waitingLabel: empty ? L("正在想怎么开始…") : nil,
+            needsImage: handwriting != nil && answer.isEmpty, rows: handwriting == nil ? nil : rows,
+            compact: { sees in TutorOnDevice.check(typed: answer, handwriting: handwriting != nil && sees, empty: empty,
+                                                   unseenHandwriting: handwriting != nil && !sees) }) { [weak self] full in
             let verdict = Tutor.parseVerdict(full)
             // 没有按格式给出判定时按“未通过”处理，反馈原样显示
             let correct = verdict.correct ?? false
@@ -1235,13 +1304,14 @@ final class AppStore: ObservableObject {
                 }
             }
             // 做错了、不知道怎么往下写：看看同一个文件夹的笔记里有没有相关的知识点（在 mutate 外面，不能边改题库边读）
-            if correct { self?.noteGuides[qID] = nil } else { self?.findRelatedNote(setID, qID, wrong: !onTrack) }
+            if correct { self?.noteGuides[qID] = nil } else if !demo { self?.findRelatedNote(setID, qID, wrong: !onTrack) }
         }
     }
 
     func requestSolution(_ setID: UUID, _ qID: UUID) {
         let message = ChatMessage(role: .user, kind: .solutionRequest, text: L("给出完整答案"), prompt: Tutor.solutionInstruction)
-        run(setID, qID, userMessage: message, replyKind: .solution, purpose: .solution) { [weak self] full in
+        run(setID, qID, userMessage: message, replyKind: .solution, purpose: .solution,
+            compact: { _ in TutorOnDevice.solution }) { [weak self] full in
             self?.mutate(setID, qID) { q in
                 q.messages.append(ChatMessage(role: .assistant, kind: .solution, text: full))
                 if q.status != .passed { q.status = .revealed }
@@ -1256,7 +1326,10 @@ final class AppStore: ObservableObject {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let message = ChatMessage(role: .user, kind: .chat, text: text)
-        let purpose: RequestPurpose = makesQuestion || Tutor.asksForNewQuestion(text) ? .newQuestion : .chat
+        var purpose: RequestPurpose = makesQuestion || Tutor.asksForNewQuestion(text) ? .newQuestion : .chat
+        // 只是话里像在要新题（“这道新题第二步为什么……”也算），而出新题会落到端侧模型上：端侧模型出不了题，
+        // 按出新题走会报“需要云端模型”、话也发不出去，所以当普通对话。点“出新题”按钮的照样明说需要云端模型
+        if !makesQuestion, purpose == .newQuestion, (questionProvider ?? activeProvider)?.isOnDevice == true { purpose = .chat }
         run(setID, qID, userMessage: message, replyKind: .chat, purpose: purpose) { [weak self] full in
             guard let self else { return }
             let (display, newOnes) = Tutor.extractNewQuestions(full)
@@ -1276,7 +1349,9 @@ final class AppStore: ObservableObject {
         var message = ChatMessage(role: .user, kind: .chat, text: text,
                                   prompt: Tutor.stepQuestion(text, done: q.status.isDone), imageIDs: imageIDs)
         message.region = region
-        run(setID, qID, userMessage: message, replyKind: .chat, purpose: .chat, inMargin: true) { [weak self] full in
+        let done = q.status.isDone
+        run(setID, qID, userMessage: message, replyKind: .chat, purpose: .chat, inMargin: true,
+            needsImage: true, compact: { _ in TutorOnDevice.step(text, done: done) }) { [weak self] full in
             self?.mutate(setID, qID) { q in
                 var reply = ChatMessage(role: .assistant, kind: .chat, text: full)
                 reply.region = region
@@ -1293,8 +1368,10 @@ final class AppStore: ObservableObject {
         var message = ChatMessage(role: .user, kind: .chat, text: text,
                                   prompt: Tutor.doubtInstruction(about: reply, question: text, done: q.status.isDone))
         message.about = follow
+        let done = q.status.isDone
         run(setID, qID, userMessage: message, replyKind: .chat, purpose: .chat, inMargin: true,
-            waitingLabel: L("正在想你问的…")) { [weak self] full in
+            waitingLabel: L("正在想你问的…"),
+            compact: { _ in TutorOnDevice.doubt(about: reply, question: text, done: done) }) { [weak self] full in
             // 疑问里补充了题目没有的数据：AI 用 <given> 记下来，存到题目上，之后批改都按它来
             let (text, given) = Tutor.extractGiven(full)
             self?.mutate(setID, qID) { q in
@@ -1311,6 +1388,11 @@ final class AppStore: ObservableObject {
     func reexplainWithoutTopic(_ setID: UUID, _ qID: UUID, about reply: ChatMessage, topic: String) {
         let topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let q = question(setID, qID) else { return }
+        // 演示模式下不会真的重讲：先说明，别把知识点记进“没学过”里
+        if demoPlaybackActive(for: qID) {
+            demoNotice = Demo.checkOnlyMessage
+            return
+        }
         let follow = ReplyFollowUp(id: reply.id, kind: .unlearned)
         var message = ChatMessage(role: .user, kind: .chat,
                                   text: topic.isEmpty ? L("这里有我没学过的知识点") : String(localized: "我还没学过：\(topic)"),
@@ -1318,8 +1400,10 @@ final class AppStore: ObservableObject {
         message.about = follow
         message.note = topic.isEmpty ? nil : topic
         if !topic.isEmpty { addUnlearnedTopic(topic) }
+        let done = q.status.isDone
         run(setID, qID, userMessage: message, replyKind: .chat, purpose: .chat, inMargin: true,
-            waitingLabel: L("正在换成你学过的方法…")) { [weak self] full in
+            waitingLabel: L("正在换成你学过的方法…"),
+            compact: { _ in TutorOnDevice.unlearned(about: reply, topic: topic, done: done) }) { [weak self] full in
             let (text, named) = Tutor.extractTopic(full)
             if topic.isEmpty, let named { self?.addUnlearnedTopic(named) }
             self?.mutate(setID, qID) { q in
@@ -1359,37 +1443,83 @@ final class AppStore: ObservableObject {
     private func run(_ setID: UUID, _ qID: UUID, userMessage: ChatMessage, replyKind: MessageKind,
                      purpose: RequestPurpose, inMargin: Bool = false, transcribe handwriting: Data? = nil,
                      waitingLabel: String? = nil,
+                     needsImage: Bool = false, rows: ClosedRange<Int>? = nil, compact: ((Bool) -> String)? = nil,
                      finish: @escaping (String) -> Void) {
         guard !isBusy(qID) else { return }
-        let client: LLMClient
-        do { client = try makeClient(for: purpose) } catch {
-            if !(error is ConsentRequired) { errorMessage = error.localizedDescription }
-            ImageStore.delete(userMessage.imageIDs)
-            return
+        // 演示模式：示例题、又没有可用的模型时，“检查”放预先录好的回复（Demo.swift）。不建客户端：不需要 Key，
+        // 也不需要同意数据发送说明，什么都不发出去；录好的文字走下面同一套流式显示和 finish。
+        // 别的 AI 功能（有疑问、圈出来问、对话、完整答案、出新题）没有录，统一说明一句
+        var recorded: String?
+        if demoPlaybackActive(for: qID) {
+            recorded = purpose == .check ? Demo.recording(for: qID) : nil
+            if recorded == nil {
+                demoNotice = Demo.checkOnlyMessage
+                ImageStore.delete(userMessage.imageIDs)
+                return
+            }
         }
+        let client: LLMClient?
+        if recorded != nil {
+            client = nil
+        } else {
+            do { client = try makeClient(for: purpose) } catch {
+                if !(error is ConsentRequired) { errorMessage = error.localizedDescription }
+                ImageStore.delete(userMessage.imageIDs)
+                return
+            }
+        }
+        // Apple 端侧模型：上下文只有几千 token，换成短的提示词和精简的上下文（TutorOnDevice）；检查按固定结构回答。
+        // needsImage：这次问的离不开手写图片；rows：手写图片上印的行号范围；compact：这次请求的短提示词（参数：模型看不看得到图）
+        let onDevice = client?.config.isOnDevice ?? false
+        let seesImages = client?.config.canSeeImages ?? true
+        var structured: StructuredReply?
+        var adjusted = userMessage
+        var typedOnlyNotice: String?
+        if onDevice {
+            // 看不了图时不去找云端的识图模型（选端侧模型就是不想把内容发出去）：打字的作答照常检查，只有手写的直接说明
+            if needsImage && !seesImages {
+                errorMessage = Self.cannotSeeHandwriting.localizedDescription
+                ImageStore.delete(userMessage.imageIDs)
+                return
+            }
+            if let compact { adjusted.prompt = compact(seesImages) }
+            if purpose == .check { structured = .check(rows: seesImages && !userMessage.imageIDs.isEmpty ? rows : nil) }
+            // 打了字又写了手写、而模型看不了图：只检查打字的部分。手写图片不留在这条作答上（不然看起来像是连手写一起检查了），
+            // 等待时说明一声；提示词里也告诉模型还有它看不到的手写（TutorOnDevice.check 的 unseenHandwriting）
+            if purpose == .check, !seesImages, !adjusted.imageIDs.isEmpty {
+                ImageStore.delete(adjusted.imageIDs)
+                adjusted.imageIDs = []
+                typedOnlyNotice = L("端侧模型看不了手写，这次只检查打字的部分…")
+            }
+        }
+        let userMessage = adjusted
         mutate(setID, qID) { $0.messages.append(userMessage) }
         guard let q = question(setID, qID) else { return }
 
-        let system = Tutor.tutorSystem(for: q, origin: q.originNote ?? legacyOrigin(of: q, in: setID),
-                                       siblings: stemSiblings(setID, qID))
+        // 端侧模型一次只看一张图：带了手写图片，或者看不了图，题目自己的图它就看不到，在提示词里说一声
+        let system = recorded != nil ? "" : onDevice
+            ? TutorOnDevice.system(for: q, figureHidden: !q.imageIDs.isEmpty && (!seesImages || !userMessage.imageIDs.isEmpty))
+            : Tutor.tutorSystem(for: q, origin: q.originNote ?? legacyOrigin(of: q, in: setID),
+                                siblings: stemSiblings(setID, qID))
         func makeHistory(_ q: Question, _ current: ChatMessage) -> [LLMMessage] {
-            var history = Self.context(for: q, current: current, purpose: purpose)
+            var history = Self.context(for: q, current: current, purpose: purpose, compact: onDevice)
             // 之前的回复也在上下文里，模型容易照着它们的开头和用字写（“同学你好！”、繁体题用简体回答），在这次的请求最后再提醒一次
-            if !history.isEmpty {
+            // （端侧模型不带之前的回复，语言要求在说明的最前面，不用再提醒）
+            if !history.isEmpty, !onDevice {
                 history[history.count - 1].parts.append(.text(Tutor.replyReminder(for: q)))
             }
             return history
         }
-        let history = makeHistory(q, userMessage)
+        let history = recorded != nil ? [] : makeHistory(q, userMessage)
         // 检查模型自己看手写图片：以前先让识图模型（Haiku）转写成文字，写得多时认错的字多，对的也被判错。
-        // 只有检查模型看不了图时才转写
+        // 只有检查模型看不了图时才转写（端侧模型不转写：转写要把手写发给云端）
         let target: ChatMessage? = purpose == .check && !userMessage.imageIDs.isEmpty
-            && !ModelInfo.likelyVision(client.config.model) ? userMessage : nil
+            && !seesImages && !onDevice ? userMessage : nil
         let targetImage = target.flatMap { $0.imageIDs.first }.flatMap(ImageStore.load) ?? handwriting
         let reader = target == nil || targetImage == nil ? nil : handwritingReader()
-        let options = RequestOptions(fast: purpose.isGrading && quickGrading)
-        let modelName = client.config.model
-        pending[qID] = PendingReply(kind: replyKind, inMargin: inMargin, label: reader == nil ? waitingLabel : L("正在读手写…"))
+        let options = RequestOptions(fast: purpose.isGrading && quickGrading, structured: structured)
+        let modelName = client?.config.model ?? Demo.modelID
+        pending[qID] = PendingReply(kind: replyKind, inMargin: inMargin, label: reader == nil ? typedOnlyNotice ?? waitingLabel : L("正在读手写…"))
         live(qID).text = ""
         let started = Date()
         let token = UUID()
@@ -1419,7 +1549,15 @@ final class AppStore: ObservableObject {
                     }
                     self?.pending[qID]?.label = waitingLabel
                 }
-                for try await chunk in client.stream(system: system, messages: history, options: options) {
+                let stream: AsyncThrowingStream<String, Error>
+                if let recorded {
+                    stream = Demo.stream(recorded)
+                } else if let client {
+                    stream = client.stream(system: system, messages: history, options: options)
+                } else {
+                    throw CancellationError()
+                }
+                for try await chunk in stream {
                     full += chunk
                     // 限制刷新频率，长回答流式输出时界面不卡
                     if Date().timeIntervalSince(lastFlush) > 0.08 {
@@ -1470,24 +1608,26 @@ final class AppStore: ObservableObject {
     /// - 检查答案：摘要 + 这次的作答，以这次作答为准重新批改
     /// - 完整答案：摘要
     /// - 继续对话：摘要 + 完整答案 + 最近几轮对话
-    static func context(for q: Question, current: ChatMessage, purpose: RequestPurpose) -> [LLMMessage] {
+    /// compact：给 Apple 端侧模型的精简版（上下文只有几千 token）——作答记录只留最近两条、每条 120 字，
+    /// 对话只带最近一轮，完整答案截到 800 字；它一次只看一张图，所以这次带了手写图片就不带题目的图，手写也整张发、不切段
+    static func context(for q: Question, current: ChatMessage, purpose: RequestPurpose, compact: Bool = false) -> [LLMMessage] {
         let earlier = q.messages.filter { $0.id != current.id }
-        let summary = Tutor.progressSummary(earlier)
+        let summary = compact ? TutorOnDevice.progressSummary(earlier) : Tutor.progressSummary(earlier)
         func images(_ m: ChatMessage) -> [LLMContent] { m.imageIDs.compactMap(ImageStore.load).map(LLMContent.image) }
 
         var result: [LLMMessage] = []
-        let questionImages = q.imageIDs.compactMap(ImageStore.load).map(LLMContent.image)
+        let questionImages = compact && !current.imageIDs.isEmpty ? [] : q.imageIDs.compactMap(ImageStore.load).map(LLMContent.image)
         if !questionImages.isEmpty {
             result.append(LLMMessage(role: .user, parts: questionImages + [.text(Tutor.figureNote(for: q))]))
         }
 
         switch purpose {
         case .check:
-            let blocks = [summary, summary == nil ? nil : Tutor.regradeNote, current.prompt ?? current.text]
+            let blocks = [summary, summary == nil ? nil : compact ? TutorOnDevice.regradeNote : Tutor.regradeNote, current.prompt ?? current.text]
             // 已经转写成文字的手写不再发图片。写得多、图很高时从上到下切成几张发（只在行与行之间的空白处切）：
             // 整张发过去会被服务商缩小，每行的字太小容易认错
             let answerImages = current.transcript != nil ? [] : current.imageIDs.compactMap(ImageStore.load)
-                .flatMap(ImageUtil.stripsForChecking).map(LLMContent.image)
+                .flatMap { compact ? [$0] : ImageUtil.stripsForChecking($0) }.map(LLMContent.image)
             result.append(LLMMessage(role: .user, parts: answerImages + [.text(blocks.compactMap { $0 }.joined(separator: "\n\n"))]))
         case .hint, .solution, .presolve, .split, .note:
             let blocks = [summary, current.prompt ?? current.text]
@@ -1495,10 +1635,10 @@ final class AppStore: ObservableObject {
         case .chat, .newQuestion:
             var background = [summary]
             if let solution = earlier.last(where: { $0.kind == .solution }) {
-                background.append(Tutor.pick("【完整答案和解题过程】\n", "[Full answer and worked solution]\n") + Tutor.clip(solution.text, 3000))
+                background.append(Tutor.pick("【完整答案和解题过程】\n", "[Full answer and worked solution]\n") + Tutor.clip(solution.text, compact ? 800 : 3000))
             }
             // 只带最近几轮对话，从学生的一句话开始
-            var recent = Array(earlier.filter { $0.kind == .chat }.suffix(6)) + [current]
+            var recent = Array(earlier.filter { $0.kind == .chat }.suffix(compact ? 2 : 6)) + [current]
             while recent.first?.role == .assistant { recent.removeFirst() }
             for (i, m) in recent.enumerated() {
                 var text = m.prompt ?? m.text
