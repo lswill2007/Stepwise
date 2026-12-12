@@ -69,6 +69,7 @@ Sources/App/
   Study.swift            学习时间统计、学习日志和周报、浮动时钟
   ReadingPosition.swift  每个题集、笔记、白板上次看到哪里（存在 UserDefaults），重新打开时回到那里
   InkShape.swift         认出并去掉“飞线”（Apple Pencil 偶尔报来的远处的点）
+  InkLines.swift         AI 白板把圈住的手写分成一行一行（发给 AI 的图左边的行号、红线画在哪一行）；Tools/check_ink_lines.swift 用演示笔迹和几种公式检查
   Assets.xcassets        主色 AccentColor（App 图标用 Swift Playgrounds 自带的叶子占位图标，在 Package.swift 里设置）
   Views/
     Notebook.swift       笔记本做题页：题目、手写区上的批注、页边批注、圈选提问

@@ -420,32 +420,9 @@ enum BoardExport {
         return Result(image: normalized, lines: lines)
     }
 
-    /// 把笔画按上下分成一行一行：上下有一大半重叠的算同一行。跨好几行的长笔画（分数线旁的大括号、积分号）不单独算一行
+    /// 把笔画按上下分成一行一行（分法见 InkLines）
     static func textLines(_ strokes: [PKStroke]) -> [CGRect] {
-        let rects = strokes.map(\.renderBounds).filter { !$0.isNull && !$0.isInfinite }
-        guard !rects.isEmpty else { return [] }
-        // 字有多高：不算横线、点这些扁的笔画
-        let heights = rects.map(\.height).filter { $0 > 10 }.sorted()
-        let typical = heights.isEmpty ? 24 : max(heights[heights.count / 2], 14)
-        // 扁的笔画（“=”“+”的横、减号、点）按一个字的高度算，才会和同一行的字连上
-        func band(_ r: CGRect) -> CGRect {
-            let h = typical * 0.8
-            return r.height >= h ? r : r.insetBy(dx: 0, dy: -(h - r.height) / 2)
-        }
-        let normal = rects.filter { $0.height <= typical * 2.6 }.map(band).sorted { $0.midY < $1.midY }
-        var lines: [CGRect] = []
-        for r in normal {
-            if let i = lines.firstIndex(where: { line in
-                min(line.maxY, r.maxY) - max(line.minY, r.minY) > min(r.height, typical) * 0.35
-            }) {
-                lines[i] = lines[i].union(r)
-            } else {
-                lines.append(r)
-            }
-        }
-        // 只有长笔画（画了一个图）：每笔各算一行
-        if lines.isEmpty { lines = rects }
-        return Array(lines.sorted { $0.minY < $1.minY }.prefix(60))
+        InkLines.lines(strokes.map(\.renderBounds))
     }
 }
 
