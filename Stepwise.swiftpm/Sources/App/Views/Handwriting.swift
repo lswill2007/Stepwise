@@ -1458,6 +1458,8 @@ final class HandwritingModel: ObservableObject {
 
     /// 笔迹属于哪道题；为 nil 时不保存
     private let questionID: UUID?
+    /// 建的时候这份笔迹是第几版（DrawingStore.epoch）：示例题重新加入以后版本变了，这一块就不再存盘
+    private let epoch: Int
     private var pendingSave: DispatchWorkItem?
     /// 上次存盘以后笔迹改过（离开页面、退后台时只存改过的，不把打开过的每一块都重新编码一遍）
     private var unsaved = false
@@ -1470,6 +1472,7 @@ final class HandwritingModel: ObservableObject {
     init(questionID: UUID?, tools: InkTools) {
         self.questionID = questionID
         self.tools = tools
+        epoch = questionID.map(DrawingStore.epoch) ?? 0
         // 恢复这道题上次写的笔迹
         if let questionID, let data = DrawingStore.load(questionID), let saved = try? PKDrawing(data: data) {
             drawing = saved
@@ -1677,7 +1680,7 @@ final class HandwritingModel: ObservableObject {
         pendingSave?.cancel()
         pendingSave = nil
         unsaved = false
-        guard let questionID else { return }
+        guard let questionID, DrawingStore.epoch(questionID) == epoch else { return }
         let toSave = storedDrawing ?? drawing
         DrawingStore.saveInBackground(for: questionID) { toSave.strokes.isEmpty ? nil : toSave.dataRepresentation() }
     }

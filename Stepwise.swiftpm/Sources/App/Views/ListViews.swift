@@ -105,6 +105,10 @@ struct SidebarView: View {
                     Button("导入题目") { openImport(notes: false, into: nil) }.buttonStyle(.borderedProminent)
                     Button("导入资料生成笔记") { openImport(notes: true, into: nil) }
                     Button("导入 PDF 做笔记") { openPDFPicker(into: nil) }
+                    // 没有可用的模型：先看自带的示例题，点“检查”放预先录好的批改
+                    if store.noModelUsable {
+                        Button(L("看演示（不需要模型）")) { store.addDemoSet() }
+                    }
                 }
             }
         }

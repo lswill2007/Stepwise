@@ -344,4 +344,19 @@ enum DrawingStore {
     static func delete(_ ids: [UUID]) {
         for id in ids { save(nil, for: id) }
     }
+
+    /// 每份笔迹是第几版。示例题（演示）重新加入时加一：还开着的旧页面手里拿的是上一版的笔迹，
+    /// 它之后的存盘（离开页面时那一次）不能把刚恢复的自带手写盖掉
+    nonisolated(unsafe) private static var epochs: [UUID: Int] = [:]
+
+    static func epoch(_ id: UUID) -> Int {
+        pendingLock.lock(); defer { pendingLock.unlock() }
+        return epochs[id] ?? 0
+    }
+
+    /// 这几份笔迹换新的了：之前建好的手写区（HandwritingModel）不再往盘上存
+    static func invalidate(_ ids: [UUID]) {
+        pendingLock.lock(); defer { pendingLock.unlock() }
+        for id in ids { epochs[id, default: 0] += 1 }
+    }
 }

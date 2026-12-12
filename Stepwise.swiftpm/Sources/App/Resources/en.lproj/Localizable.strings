@@ -959,3 +959,13 @@
 "导入题目需要云端模型。请把“当前使用”换成一家云端服务商。" = "Importing questions needs a cloud model. Switch the current provider to a cloud provider.";
 "检查与提示现在单独用 %@（云端），检查时作答仍会发送给它。想让检查也在本机进行，把检查与提示模型改成“跟随当前模型”。" = "Checking and hints currently use %@ (cloud) separately, so your answers are still sent to it when checked. To check on this iPad too, set Checking and Hint Model to “Same as Current Model”.";
 "改成跟随当前模型" = "Use Same as Current Model";
+"示例题（演示）" = "Sample Questions (Demo)";
+"演示（预录）" = "Demo (pre-recorded)";
+"演示模式只能播放预先录好的检查。想问问题，请先在设置里选一个模型。" = "Demo mode can only play the pre-recorded review of your work. To ask questions, choose a model in Settings first.";
+"看演示（不需要模型）" = "See a Demo (No Model Needed)";
+"演示模式：现在没有可用的模型，点“检查”会播放预先录好的批改。" = "Demo mode: no model is available right now, so tapping Check plays a pre-recorded review.";
+"去设置" = "Open Settings";
+"添加示例题" = "Add Sample Questions";
+"重新添加示例题" = "Add Sample Questions Again";
+"演示" = "Demo";
+"三道已经写好手写作答的示例题。没有可用的模型时，点“检查”会播放预先录好的批改，不联网，也不需要 API Key；有可用的模型时，它们和别的题一样由模型检查。重新添加会恢复原来的手写，并清掉之前的检查记录。" = "Three sample questions with handwritten work already on the page. When no model is available, tapping Check plays a pre-recorded review, with no network connection and no API key. When a model is available, they are checked by the model like any other question. Adding them again restores the original handwriting and clears earlier check results.";

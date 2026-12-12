@@ -235,6 +235,19 @@ struct SettingsView: View {
             } footer: {
                 Text("检查、提示、讲解、笔记和周报用的语言。默认跟随界面语言（繁体界面默认用粤语，韩语界面用韩语）；用英文学 AP、IB 等课程时可以单独选 English，想让 AI 用韩语回答可以选“한국어”，准备香港 DSE 可以选粤语：讲解用粤语口语，答案用 DSE 的繁体书面语。")
             }
+            // 演示：自带的三道示例题（Demo.swift），随时可以再加一份新的
+            Section {
+                Button {
+                    store.addDemoSet()
+                    dismiss()
+                } label: {
+                    Label(store.set(Demo.setID) == nil ? L("添加示例题") : L("重新添加示例题"), systemImage: "play.rectangle")
+                }
+            } header: {
+                Text("演示")
+            } footer: {
+                Text("三道已经写好手写作答的示例题。没有可用的模型时，点“检查”会播放预先录好的批改，不联网，也不需要 API Key；有可用的模型时，它们和别的题一样由模型检查。重新添加会恢复原来的手写，并清掉之前的检查记录。")
+            }
         case .practice:
             gradingSection
             followUpSection

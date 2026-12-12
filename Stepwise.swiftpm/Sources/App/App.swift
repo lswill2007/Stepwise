@@ -117,8 +117,10 @@ struct RootView: View {
             store.replayIntro = false
             store.showConsent = true
         } else if store.needsProviderSetup() {
-            // 还没有任何 Key 时，直接引导去设置（端侧模型能用就改用它，不用去设置）
-            showSettings = true
+            // 还没有任何 Key 时，直接引导去设置（端侧模型能用就改用它，不用去设置）。
+            // 第一次遇到时不去设置：加入示例题（演示）并打开，没有模型也能先看看 App 怎么批改
+            // 以后再打开、示例题还在：也不弹设置（页面顶上的说明里可以去设置），免得每次打开都挡在示例题上面
+            if !store.addDemoSetOnce(), store.set(Demo.setID) == nil { showSettings = true }
         }
     }
 
@@ -491,7 +493,7 @@ struct RootView: View {
                 .id(AppStore.mistakeBookID)
         } else if let setID = store.selectedSetID, store.set(setID) != nil {
             NotebookView(setID: setID)
-                .id(setID)
+                .id(NotebookPageID(setID: setID, generation: setID == Demo.setID ? store.demoGeneration : 0))
         } else {
             // 没有打开东西：左栏里点中的文件夹（没点就是最外层）里的东西一格一格排开
             LibraryGridView()
@@ -539,7 +541,12 @@ struct RootView: View {
         .sheet(isPresented: $store.showConsent, onDismiss: {
             // 同意后如果还没有填写任何 Key，接着引导去设置（端侧模型能用就改用它，不用去设置）
             guard builtFor == UILanguage.code else { return }
-            if store.aiConsent == true && store.needsProviderSetup() { showSettings = true }
+            // 第一次遇到“没有可用的模型”：不去设置，加入示例题（演示）并打开。演示什么都不发送，没同意说明也能看
+            if store.aiConsent == true {
+                if store.needsProviderSetup(), !store.addDemoSetOnce(), store.set(Demo.setID) == nil { showSettings = true }
+            } else {
+                _ = store.addDemoSetOnce()
+            }
         }) {
             ConsentView()
         }
@@ -547,6 +554,16 @@ struct RootView: View {
             Button("好") { store.errorMessage = nil }
         } message: {
             Text(store.errorMessage ?? "")
+        }
+        // 演示模式下点了没有录的功能：说明一句，可以直接去设置。不是出错，不用上面那个“出错了”的弹窗
+        .alert(L("演示"), isPresented: Binding(get: { store.demoNotice != nil }, set: { if !$0 { store.demoNotice = nil } })) {
+            Button("好") { store.demoNotice = nil }
+            Button("去设置") {
+                store.demoNotice = nil
+                showSettings = true
+            }
+        } message: {
+            Text(store.demoNotice ?? "")
         }
         .onAppear {
             // 第一页排完、画出来之后主线程才空下来。再多等一轮：页面自己也在下一轮翻到上次那道题（见 NotebookView），

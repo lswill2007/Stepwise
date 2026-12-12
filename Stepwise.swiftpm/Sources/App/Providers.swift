@@ -79,7 +79,8 @@ enum ProviderCatalog {
 
     /// 显示给人看的模型名称：端侧模型的 id 不直接显示，换成“Apple 端侧模型”
     static func modelLabel(_ model: String) -> String {
-        model == onDeviceID ? L("Apple 端侧模型") : model
+        if model == Demo.modelID { return Demo.modelLabel }
+        return model == onDeviceID ? L("Apple 端侧模型") : model
     }
 
     private static var basePresets: [ProviderConfig] { [

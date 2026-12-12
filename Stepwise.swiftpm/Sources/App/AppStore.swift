@@ -75,6 +75,8 @@ final class AppStore: ObservableObject {
     /// 现在展开着完整答案的那道题。刚看完答案、或点了“再看答案”时设上；
     /// 离开这道题（翻到别的题、换题集）就清掉，回来时答案先盖住，免得重做时照着抄
     @Published var openSolutionQuestion: UUID?
+    /// 示例题（演示，见 Demo.swift）重新加入了几次：每加一次，它的做题页整个重建，手写区重新读自带的笔迹
+    @Published var demoGeneration = 0
 
     // MARK: 笔记
     /// 笔记模式的文档，单独存在 notes.json
@@ -199,6 +201,8 @@ final class AppStore: ObservableObject {
     // MARK: 运行状态
     @Published var pending: [UUID: PendingReply] = [:]
     @Published var errorMessage: String?
+    /// 演示模式下点了没有录的功能（有疑问、看答案…）：一句说明。不是出错，不放进 errorMessage（那个弹窗的标题是“出错了”）
+    @Published var demoNotice: String?
 
     // MARK: 数据发送同意
     /// 是否已同意把题目和作答发送给第三方 AI 服务商（nil 表示还没选择过）
@@ -1203,7 +1207,8 @@ final class AppStore: ObservableObject {
     func presolve(_ setID: UUID, _ ids: [UUID]) {
         guard presolveAnswers, aiConsent == true else { return }
         let todo = ids.filter { id in
-            guard let q = question(setID, id), !presolving.contains(id) else { return false }
+            // 示例题（演示）自带参考答案，从不预先求解
+            guard let q = question(setID, id), !presolving.contains(id), !Demo.isDemoQuestion(id) else { return false }
             if let failed = presolveFailedAt[id], Date().timeIntervalSince(failed) < 300 { return false }
             return (q.referenceAnswer ?? "").isEmpty && q.aiAnswer == nil
         }
@@ -1267,6 +1272,8 @@ final class AppStore: ObservableObject {
         }
         let imageIDs = handwriting.map { [ImageStore.save($0)] } ?? []
         let message = ChatMessage(role: .user, kind: .submission, text: empty ? L("还没动笔") : answer, prompt: prompt, imageIDs: imageIDs)
+        // 演示模式（放录好的批改）：之后不去笔记里找相关的知识点，那要问模型
+        let demo = demoPlaybackActive(for: qID)
 
         run(setID, qID, userMessage: message, replyKind: .verdictWrong, purpose: .check,
             transcribe: handwriting, waitingLabel: empty ? L("正在想怎么开始…") : nil,
@@ -1294,7 +1301,7 @@ final class AppStore: ObservableObject {
                 }
             }
             // 做错了、不知道怎么往下写：看看同一个文件夹的笔记里有没有相关的知识点（在 mutate 外面，不能边改题库边读）
-            if correct { self?.noteGuides[qID] = nil } else { self?.findRelatedNote(setID, qID, wrong: !onTrack) }
+            if correct { self?.noteGuides[qID] = nil } else if !demo { self?.findRelatedNote(setID, qID, wrong: !onTrack) }
         }
     }
 
@@ -1378,6 +1385,11 @@ final class AppStore: ObservableObject {
     func reexplainWithoutTopic(_ setID: UUID, _ qID: UUID, about reply: ChatMessage, topic: String) {
         let topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let q = question(setID, qID) else { return }
+        // 演示模式下不会真的重讲：先说明，别把知识点记进“没学过”里
+        if demoPlaybackActive(for: qID) {
+            demoNotice = Demo.checkOnlyMessage
+            return
+        }
         let follow = ReplyFollowUp(id: reply.id, kind: .unlearned)
         var message = ChatMessage(role: .user, kind: .chat,
                                   text: topic.isEmpty ? L("这里有我没学过的知识点") : String(localized: "我还没学过：\(topic)"),
@@ -1431,16 +1443,32 @@ final class AppStore: ObservableObject {
                      needsImage: Bool = false, rows: ClosedRange<Int>? = nil, compact: ((Bool) -> String)? = nil,
                      finish: @escaping (String) -> Void) {
         guard !isBusy(qID) else { return }
-        let client: LLMClient
-        do { client = try makeClient(for: purpose) } catch {
-            if !(error is ConsentRequired) { errorMessage = error.localizedDescription }
-            ImageStore.delete(userMessage.imageIDs)
-            return
+        // 演示模式：示例题、又没有可用的模型时，“检查”放预先录好的回复（Demo.swift）。不建客户端：不需要 Key，
+        // 也不需要同意数据发送说明，什么都不发出去；录好的文字走下面同一套流式显示和 finish。
+        // 别的 AI 功能（有疑问、圈出来问、对话、完整答案、出新题）没有录，统一说明一句
+        var recorded: String?
+        if demoPlaybackActive(for: qID) {
+            recorded = purpose == .check ? Demo.recording(for: qID) : nil
+            if recorded == nil {
+                demoNotice = Demo.checkOnlyMessage
+                ImageStore.delete(userMessage.imageIDs)
+                return
+            }
+        }
+        let client: LLMClient?
+        if recorded != nil {
+            client = nil
+        } else {
+            do { client = try makeClient(for: purpose) } catch {
+                if !(error is ConsentRequired) { errorMessage = error.localizedDescription }
+                ImageStore.delete(userMessage.imageIDs)
+                return
+            }
         }
         // Apple 端侧模型：上下文只有几千 token，换成短的提示词和精简的上下文（TutorOnDevice）；检查按固定结构回答。
         // needsImage：这次问的离不开手写图片；rows：手写图片上印的行号范围；compact：这次请求的短提示词（参数：模型看不看得到图）
-        let onDevice = client.config.isOnDevice
-        let seesImages = client.config.canSeeImages
+        let onDevice = client?.config.isOnDevice ?? false
+        let seesImages = client?.config.canSeeImages ?? true
         var structured: StructuredReply?
         var adjusted = userMessage
         var typedOnlyNotice: String?
@@ -1466,7 +1494,7 @@ final class AppStore: ObservableObject {
         guard let q = question(setID, qID) else { return }
 
         // 端侧模型一次只看一张图：带了手写图片，或者看不了图，题目自己的图它就看不到，在提示词里说一声
-        let system = onDevice
+        let system = recorded != nil ? "" : onDevice
             ? TutorOnDevice.system(for: q, figureHidden: !q.imageIDs.isEmpty && (!seesImages || !userMessage.imageIDs.isEmpty))
             : Tutor.tutorSystem(for: q, origin: q.originNote ?? legacyOrigin(of: q, in: setID),
                                 siblings: stemSiblings(setID, qID))
@@ -1479,7 +1507,7 @@ final class AppStore: ObservableObject {
             }
             return history
         }
-        let history = makeHistory(q, userMessage)
+        let history = recorded != nil ? [] : makeHistory(q, userMessage)
         // 检查模型自己看手写图片：以前先让识图模型（Haiku）转写成文字，写得多时认错的字多，对的也被判错。
         // 只有检查模型看不了图时才转写（端侧模型不转写：转写要把手写发给云端）
         let target: ChatMessage? = purpose == .check && !userMessage.imageIDs.isEmpty
@@ -1487,7 +1515,7 @@ final class AppStore: ObservableObject {
         let targetImage = target.flatMap { $0.imageIDs.first }.flatMap(ImageStore.load) ?? handwriting
         let reader = target == nil || targetImage == nil ? nil : handwritingReader()
         let options = RequestOptions(fast: purpose.isGrading && quickGrading, structured: structured)
-        let modelName = client.config.model
+        let modelName = client?.config.model ?? Demo.modelID
         pending[qID] = PendingReply(kind: replyKind, inMargin: inMargin, label: reader == nil ? typedOnlyNotice ?? waitingLabel : L("正在读手写…"))
         live(qID).text = ""
         let started = Date()
@@ -1518,7 +1546,15 @@ final class AppStore: ObservableObject {
                     }
                     self?.pending[qID]?.label = waitingLabel
                 }
-                for try await chunk in client.stream(system: system, messages: history, options: options) {
+                let stream: AsyncThrowingStream<String, Error>
+                if let recorded {
+                    stream = Demo.stream(recorded)
+                } else if let client {
+                    stream = client.stream(system: system, messages: history, options: options)
+                } else {
+                    throw CancellationError()
+                }
+                for try await chunk in stream {
                     full += chunk
                     // 限制刷新频率，长回答流式输出时界面不卡
                     if Date().timeIntervalSince(lastFlush) > 0.08 {
