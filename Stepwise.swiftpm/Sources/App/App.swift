@@ -27,6 +27,8 @@ struct StepwiseApp: App {
         }
         // 退到后台时立即保存题库，避免被系统关闭时丢失最后的改动
         .onChange(of: scenePhase) {
+            // 回到前台：端侧模型能不能用可能变了（刚在系统设置里打开 Apple Intelligence、模型下载完了）
+            if scenePhase == .active { store.refreshOnDeviceStatus() }
             if scenePhase != .active {
                 // 先存学习时间，store.saveNow 会把它一起写进储存文件夹
                 tracker.save()
@@ -94,8 +96,11 @@ struct RootView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { coverGone = true }
         // 每次打开 App 都重新加载各家官网的模型价格（没网时用上次存的）。第一页用不到，等揭开后在后台做：
         // 读上次存的价格表要解析几百 KB 的 JSON，刚开机冷启动时要大半秒，和打开 App 抢时间
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
-            OnlinePrices.shared.refreshOnLaunch()
+        // 一个 Key 都没填（只用 Apple 端侧模型，或者还没设置）就不去拿：没有要算价格的用量，App 也不用联网
+        if store.providers.contains(where: \.hasKey) {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
+                OnlinePrices.shared.refreshOnLaunch()
+            }
         }
         if DataLocation.shouldPromptForFolder {
             // 第一次打开：先定好数据存在哪里（重装后选回同一个文件夹，API Key 和设置也一起回来）
@@ -111,8 +116,8 @@ struct RootView: View {
             // 第一次打开：先说明数据会发送到哪里。刚换了界面语言时，用新语言再弹一遍
             store.replayIntro = false
             store.showConsent = true
-        } else if !store.providers.contains(where: \.hasKey) {
-            // 还没有任何 Key 时，直接引导去设置
+        } else if store.needsProviderSetup() {
+            // 还没有任何 Key 时，直接引导去设置（端侧模型能用就改用它，不用去设置）
             showSettings = true
         }
     }
@@ -532,9 +537,9 @@ struct RootView: View {
             FolderPromptView()
         }
         .sheet(isPresented: $store.showConsent, onDismiss: {
-            // 同意后如果还没有填写任何 Key，接着引导去设置
+            // 同意后如果还没有填写任何 Key，接着引导去设置（端侧模型能用就改用它，不用去设置）
             guard builtFor == UILanguage.code else { return }
-            if store.aiConsent == true && !store.providers.contains(where: \.hasKey) { showSettings = true }
+            if store.aiConsent == true && store.needsProviderSetup() { showSettings = true }
         }) {
             ConsentView()
         }

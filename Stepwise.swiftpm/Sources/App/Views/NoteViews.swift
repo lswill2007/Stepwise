@@ -163,7 +163,11 @@ struct NoteImportView: View {
                     }
                     .disabled(currentMaterial == nil || readingID != nil)
                 } footer: {
-                    if let p = store.noteProvider ?? store.activeProvider {
+                    if let p = store.noteProvider ?? store.activeProvider, p.isOnDevice {
+                        // 生成笔记端侧模型做不了：开始之前就说清楚
+                        Label(AppStore.needsCloud(for: .note).message, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                    } else if let p = store.noteProvider ?? store.activeProvider {
                         Text("将使用 \(p.name) · \(p.model.isEmpty ? "未选择模型" : p.model)。生成时会打开笔记，写完一块显示一块。")
                     }
                 }

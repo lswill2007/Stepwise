@@ -52,28 +52,42 @@ struct ModelMenu: View {
     var onOpenSettings: () -> Void
 
     var body: some View {
-        let configured = ProviderCatalog.displayOrder(store.providers.filter(\.hasKey))
+        // 填了 Key 的服务商，加上能用的 Apple 端侧模型
+        let configured = ProviderCatalog.displayOrder(store.providers.filter(\.isUsable))
         Menu {
             if configured.isEmpty {
                 Text("还没有填写任何 API Key")
             }
             ForEach(configured) { p in
-                Menu(p.name) {
-                    // 只列常用模型，聚合平台几百个模型放进菜单没法选
-                    ForEach(p.menuModels, id: \.self) { m in
-                        Button {
-                            store.select(provider: p.id, model: m)
-                        } label: {
-                            if p.id == store.activeProviderID && p.model == m {
-                                Label(m, systemImage: "checkmark")
-                            } else {
-                                Text(m)
-                            }
+                if p.isOnDevice {
+                    // 端侧模型只有一个，不用再展开一层
+                    Button {
+                        store.select(provider: p.id, model: p.model)
+                    } label: {
+                        if p.id == store.activeProviderID {
+                            Label(p.name, systemImage: "checkmark")
+                        } else {
+                            Text(p.name)
                         }
                     }
-                    if p.allModels.count > p.menuModels.count {
-                        Divider()
-                        Button("更多模型…（在设置里加星标为常用）", systemImage: "star", action: onOpenSettings)
+                } else {
+                    Menu(p.name) {
+                        // 只列常用模型，聚合平台几百个模型放进菜单没法选
+                        ForEach(p.menuModels, id: \.self) { m in
+                            Button {
+                                store.select(provider: p.id, model: m)
+                            } label: {
+                                if p.id == store.activeProviderID && p.model == m {
+                                    Label(m, systemImage: "checkmark")
+                                } else {
+                                    Text(m)
+                                }
+                            }
+                        }
+                        if p.allModels.count > p.menuModels.count {
+                            Divider()
+                            Button("更多模型…（在设置里加星标为常用）", systemImage: "star", action: onOpenSettings)
+                        }
                     }
                 }
             }
@@ -83,14 +97,14 @@ struct ModelMenu: View {
             // 顶栏里只放图标的话看不出现在用的是哪个模型：图标旁边写上简短的模型名
             HStack(spacing: 6) {
                 Image(systemName: "cpu")
-                Text(Self.shortName(store.activeProvider.map { $0.model.isEmpty ? $0.name : $0.model } ?? L("选择模型")))
+                Text(Self.shortName(store.activeProvider.map { $0.model.isEmpty ? $0.name : ProviderCatalog.modelLabel($0.model) } ?? L("选择模型")))
                     .font(.subheadline)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: 170)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(String(localized: "模型：\(store.activeProvider?.model ?? L("选择模型"))"))
+            .accessibilityLabel(String(localized: "模型：\(store.activeProvider.map { ProviderCatalog.modelLabel($0.model) } ?? L("选择模型"))"))
         }
     }
 

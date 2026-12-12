@@ -1017,7 +1017,7 @@ struct QuestionBlock: View {
         withAnimation(.easeOut(duration: 0.2)) { showNudge = false }
         saveDraft()
         model.saveNow()
-        store.check(setID, qID, answer: draft, handwriting: model.exportJPEG())
+        store.check(setID, qID, answer: draft, handwriting: model.exportJPEG(), rows: model.exportRows())
     }
 
     // MARK: 停笔太久

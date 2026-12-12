@@ -1,16 +1,21 @@
 import Foundation
 
 /// 三种接口格式覆盖了市面上绝大多数模型：国内厂商和聚合平台大多兼容 OpenAI 格式。
+/// onDevice 不是网络接口：Apple 的端侧模型（FoundationModels），在本机运行，没有 Key 也没有接口地址
 enum APIProtocol: String, Codable, CaseIterable, Identifiable {
-    case openAI, anthropic, gemini
+    case openAI, anthropic, gemini, onDevice
 
     var id: String { rawValue }
+
+    /// 自定义服务商能选的接口格式（端侧模型不是接口，不能选）
+    static let network: [APIProtocol] = [.openAI, .anthropic, .gemini]
 
     var displayName: String {
         switch self {
         case .openAI: return L("OpenAI 兼容")
         case .anthropic: return "Anthropic"
         case .gemini: return "Google Gemini"
+        case .onDevice: return L("本机运行")
         }
     }
 }
@@ -30,6 +35,13 @@ struct ProviderConfig: Codable, Identifiable, Hashable {
 
     var apiKey: String { Keychain.get(id) ?? "" }
     var hasKey: Bool { !apiKey.isEmpty }
+
+    /// Apple 端侧模型：在本机运行，没有 Key（hasKey 一直是 false，不假装有 Key）
+    var isOnDevice: Bool { apiProtocol == .onDevice }
+    /// 现在能不能用：云端服务商要填了 Key；端侧模型要这台设备上能用（系统够新、支持并打开了 Apple Intelligence、模型已下载）
+    var isUsable: Bool { hasKey || (isOnDevice && OnDevice.status == .available) }
+    /// 能不能看图（手写作答、图片题）：端侧模型看系统报的能力，云端模型只能按名称推测
+    var canSeeImages: Bool { isOnDevice ? OnDevice.canSeeImages : ModelInfo.likelyVision(model) }
 
     /// 预设 + 拉取到的 + 当前填写的模型，去重后的完整列表
     var allModels: [String] {
@@ -62,7 +74,21 @@ enum ProviderCatalog {
         return p
     } }
 
+    /// 端侧模型的服务商 id；模型只有一个，名称也用这个 id（存进对话记录、用量里的就是它）
+    static let onDeviceID = "apple-on-device"
+
+    /// 显示给人看的模型名称：端侧模型的 id 不直接显示，换成“Apple 端侧模型”
+    static func modelLabel(_ model: String) -> String {
+        model == onDeviceID ? L("Apple 端侧模型") : model
+    }
+
     private static var basePresets: [ProviderConfig] { [
+        // 放在最前面：不用 Key、不联网就能用。没有三档模型（ModelTiers），所以不参与模型组合，也不会被拿去识别图片
+        ProviderConfig(
+            id: onDeviceID, name: L("Apple 端侧模型"), apiProtocol: .onDevice,
+            baseURL: "", model: onDeviceID,
+            presetModels: [onDeviceID],
+            note: L("在本机运行，不需要 Key，不联网；需要支持 Apple Intelligence 的 iPad 并在设置里打开")),
         ProviderConfig(
             id: "openai", name: "OpenAI", apiProtocol: .openAI,
             baseURL: "https://api.openai.com/v1", model: "gpt-5",
@@ -138,7 +164,7 @@ enum ProviderCatalog {
     /// 英文界面里国际服务商排前面，国内服务商放后面；自定义的放最后。中文界面保持原来的顺序
     static func displayOrder(_ list: [ProviderConfig]) -> [ProviderConfig] {
         guard UILanguage.isEnglish else { return list }
-        let order = ["openai", "anthropic", "gemini", "openrouter", "xai", "deepseek", "aihubmix", "302ai",
+        let order = [onDeviceID, "openai", "anthropic", "gemini", "openrouter", "xai", "deepseek", "aihubmix", "302ai",
                      "qwen", "moonshot", "zhipu", "doubao", "siliconflow", "dmxapi"]
         func rank(_ p: ProviderConfig) -> Int { order.firstIndex(of: p.id) ?? order.count }
         return list.enumerated().sorted { a, b in

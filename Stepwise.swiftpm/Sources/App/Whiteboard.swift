@@ -157,6 +157,12 @@ extension AppStore {
             if !(error is ConsentRequired) { errorMessage = error.localizedDescription }
             return
         }
+        // Apple 端侧模型：白板上只有手写，看不了图就没法回答（不去找云端的识图模型）
+        let onDevice = client.config.isOnDevice
+        if onDevice && !client.config.canSeeImages {
+            errorMessage = Self.cannotSeeHandwriting.localizedDescription
+            return
+        }
         let spot = Whiteboard.stickySpot(for: region, avoiding: board(boardID)?.notes ?? [], heights: stickyHeights)
         let note = BoardNote(region: InkRegion(region), x: spot.x, y: spot.y,
                              question: question?.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -166,16 +172,29 @@ extension AppStore {
             board.notesHidden = false
         }
         boardJobs[boardID] = note.id
-        let system = Tutor.boardSystem()
-        let instruction = question.map { Tutor.boardAskInstruction($0, lineCount: lines.count) }
-            ?? Tutor.boardCheckInstruction(lineCount: lines.count)
+        // 端侧模型用短的提示词（TutorOnDevice）；检查按固定结构回答，行号只认框住的这几行
+        let system = onDevice ? TutorOnDevice.boardSystem : Tutor.boardSystem()
+        let instruction: String
+        if onDevice {
+            instruction = question.map { TutorOnDevice.boardAsk($0) } ?? TutorOnDevice.boardCheck(lineCount: lines.count)
+        } else {
+            instruction = question.map { Tutor.boardAskInstruction($0, lineCount: lines.count) }
+                ?? Tutor.boardCheckInstruction(lineCount: lines.count)
+        }
         var messages = [LLMMessage(role: .user, parts: [.image(image), .text(instruction)])]
-        let options = RequestOptions(fast: purpose.isGrading && quickGrading)
+        let options = RequestOptions(fast: purpose.isGrading && quickGrading,
+                                     structured: onDevice && question == nil ? .board(lineCount: lines.count) : nil)
         let modelName = client.config.model
         // 检查模型自己看框选的手写图片（先转写成文字再检查，认错的字多，对的也会被判错）；
         // 只有检查模型看不了图时，才先交给识图模型（Haiku）逐行转写。
         // 提问不转写：问的可能是图形、示意图，文字表达不了
-        let reader = question == nil && !ModelInfo.likelyVision(client.config.model) ? handwritingReader() : nil
+        let reader = question == nil && !client.config.canSeeImages ? handwritingReader() : nil
+
+        // 端侧模型回答提问时直接写正文、不加标签：包成 <reply> 再读，公式里的小于号才不会被当成没写完的标签
+        let plain = onDevice && question != nil
+        func read(_ full: String) -> Tutor.BoardReply {
+            Tutor.parseBoardReply(plain ? "<reply>" + OnDevice.escaped(full) + "</reply>" : full)
+        }
 
         boardTasks[boardID] = Task { [weak self] in
             var full = ""
@@ -195,13 +214,13 @@ extension AppStore {
                 for try await piece in client.stream(system: system, messages: messages, options: options) {
                     full += piece
                     if Date().timeIntervalSince(lastFlush) > 0.12 {
-                        let shown = Tutor.parseBoardReply(full).text
+                        let shown = read(full).text
                         self?.mutateBoardNote(boardID, note.id) { $0.text = shown }
                         lastFlush = Date()
                     }
                 }
                 try Task.checkCancellation()
-                let reply = Tutor.parseBoardReply(full)
+                let reply = read(full)
                 if reply.text.isEmpty && reply.comments.isEmpty {
                     throw LLMError(message: L("模型没有返回内容，请重试。"))
                 }
@@ -217,7 +236,7 @@ extension AppStore {
             } catch {
                 if !(error is CancellationError) { self?.errorMessage = error.localizedDescription }
                 // 没写出内容就撤掉这张便签
-                let shown = Tutor.parseBoardReply(full).text
+                let shown = read(full).text
                 if shown.isEmpty {
                     self?.mutateBoard(boardID) { $0.notes.removeAll { $0.id == note.id } }
                 } else {

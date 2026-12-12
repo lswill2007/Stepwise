@@ -1740,6 +1740,16 @@ final class HandwritingModel: ObservableObject {
         saveNow()
     }
 
+    /// exportJPEG() 导出的图片左边印的行号范围（从第一行有笔迹的到最后一行）；没有笔迹时是 nil。
+    /// 端侧模型标错的行只认这个范围里的（行号是它从图上读的，读错成别的数就不标）
+    func exportRows(highlight: CGRect? = nil) -> ClosedRange<Int>? {
+        guard !drawing.strokes.isEmpty else { return nil }
+        var content = drawing.bounds
+        if let highlight { content = content.union(highlight) }
+        let firstRow = RuledPaper.row(at: content.minY)
+        return firstRow...max(firstRow, RuledPaper.row(at: content.maxY))
+    }
+
     /// 导出发给 AI 的手写图片：左边印上行号、画上横线，AI 才能说出错在哪一行。
     /// highlight：圈选提问时圈住的地方，用蓝框标出
     func exportJPEG(highlight: CGRect? = nil) -> Data? {
@@ -3274,6 +3284,7 @@ final class HandwritingModel: ObservableObject {
     func inkParts(inRow row: Int) -> [ClosedRange<CGFloat>] { [] }
     func inkColumns(inRow row: Int) -> [(column: Int, range: ClosedRange<CGFloat>)] { [] }
     static func partLetter(_ part: Int) -> String { "" }
+    func exportRows(highlight: CGRect? = nil) -> ClosedRange<Int>? { nil }
     func exportJPEG(highlight: CGRect? = nil) -> Data? { nil }
     func shiftStrokes(below y: CGFloat, by dy: CGFloat) {}
 }
