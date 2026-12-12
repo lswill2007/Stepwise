@@ -87,9 +87,12 @@ final class AppStore: ObservableObject {
     /// AI 白板，单独存在 boards.json
     @Published var boards: [Whiteboard] = [] { didSet { scheduleBoardsSave() } }
     @Published var selectedBoardID: UUID? { didSet { rememberOpened() } }
-    /// 正在回复的便签（白板 id → 便签 id）；每块白板同时只问一处
+    /// 正在回复的那一条（白板 id → 对话栏里那一条的 id）；每块白板同时只问一处
     @Published var boardJobs: [UUID: UUID] = [:]
     var boardTasks: [UUID: Task<Void, Never>] = [:]
+    /// 正在识别拍照导入的题目（白板 id → 开始的时间）；每块白板同时只导入一次
+    @Published var boardImports: [UUID: Date] = [:]
+    var boardImportTasks: [UUID: Task<Void, Never>] = [:]
     private var boardsSaveTask: Task<Void, Never>?
     /// 正在生成或回答的笔记（每篇笔记同时只有一个）
     @Published var noteJobs: [UUID: NoteJob] = [:]
@@ -587,7 +590,7 @@ final class AppStore: ObservableObject {
     // MARK: - 储存位置
 
     /// AI 正在回复、生成笔记或在后台求解（这时不能换储存位置）
-    var hasBackgroundWork: Bool { !pending.isEmpty || !noteJobs.isEmpty || !presolving.isEmpty || !boardJobs.isEmpty }
+    var hasBackgroundWork: Bool { !pending.isEmpty || !noteJobs.isEmpty || !presolving.isEmpty || !boardJobs.isEmpty || !boardImports.isEmpty }
 
     enum LocationChange {
         /// 目标是空的：把当前数据复制过去

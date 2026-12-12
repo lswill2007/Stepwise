@@ -176,22 +176,26 @@ enum TutorOnDevice {
     // MARK: 白板
 
     static var boardSystem: String {
-        pick("你是一位耐心的数学和理科辅导老师。学生在白板上手写题目和自己的解答，框选其中一部分（图片）发给你。你的回复会写在白板上的一张便签里，要简短、直接。",
-             "You are a patient math and science tutor. The student writes questions and their own working by hand on a whiteboard and sends you the part they selected (an image). Your reply goes on a sticky note on the whiteboard, so keep it short and direct.")
+        pick("你是一位耐心的数学和理科辅导老师。学生在白板上手写题目和自己的解答，圈出其中一部分（图片）发给你检查或提问。你的回复显示在白板旁边的对话栏里，要简短、直接。",
+             "You are a patient math and science tutor. The student writes questions and their own working by hand on a whiteboard and sends you the part they circled (an image) to check or ask about. Your reply appears in a chat panel next to the whiteboard, so keep it short and direct.")
             + "\n" + latexRule
     }
 
-    /// 白板检查（按固定结构回答，见 OnDeviceBoardReply）
-    static func boardCheck(lineCount: Int) -> String {
+    /// 白板检查（按固定结构回答，见 OnDeviceBoardReply）。hasImage 为 false：只圈到了贴在纸上的题目，还没写
+    static func boardCheck(lineCount: Int, hasImage: Bool = true) -> String {
         let lines = lineCount > 0
+        let what = hasImage
+            ? pick("图片是我在白板上圈出的手写，可能有题目，也可能有我的解答。\(lines ? "左边的灰色数字是行号，只给你定位用，回答里不要说“第几行”。" : "")",
+                   "The image is handwriting I circled on my whiteboard; it may contain a question, my working, or both.\(lines ? " The grey numbers on the left are row numbers, only for you to locate things; never say \"row 3\" in your reply." : "")")
+            : pick("我圈出的是上面这道题，还没开始写。", "I circled the question above and haven't started writing yet.")
         return pick("""
-        图片是我在白板上框选的手写，可能有题目，也可能有我的解答。\(lines ? "左边的灰色数字是行号，只给你定位用，回答里不要说“第几行”。" : "")请检查：
+        \(what)请检查：
         - reply：2–4 句话加必要的算式。有错就先指出最先出错的那一步、错在哪，再另起一行以“\(Tutor.nextStepLabel)”开头写出改正后的式子；没写完就确认已经写的没问题，再写出下一步；只有题目就说从哪里入手并写出第一步。不要算到最终答案。
         - comments：\(lines ? "有错时列出出错的行（行号加一句话），最多 4 处；没有错留空。" : "留空。")
         - verdict：都对填 correct，有错填 wrong，没写完、只有题目或看不清填 unsure。
         不要因为字迹潦草判错。
         """, """
-        The image is handwriting I selected on my whiteboard; it may contain a question, my working, or both.\(lines ? " The grey numbers on the left are row numbers, only for you to locate things; never say \"row 3\" in your reply." : "") Please check it:
+        \(what) Please check it:
         - reply: 2-4 sentences plus the necessary expressions. If something is wrong, first name the first step that goes wrong and why, then on a new line starting with "\(Tutor.nextStepLabel)" write the corrected step; if unfinished, confirm what is there and write the next step; if there is only a question, say where to start and write the first step. Do not carry on to the final answer.
         - comments: \(lines ? "if wrong, the rows with a mistake (row number plus one sentence), at most 4; otherwise empty." : "leave empty.")
         - verdict: correct if all right, wrong if there is a mistake, unsure if unfinished, only a question, or unreadable.
@@ -199,17 +203,18 @@ enum TutorOnDevice {
         """)
     }
 
-    /// 白板上框选一处提问：直接写回答，不用标签（parseBoardReply 没有标签时整段都算回答）
-    static func boardAsk(_ question: String) -> String {
-        let (question, detailed) = AskPreset.resolve(question, in: .board)
+    /// 白板上圈出一处提问、在对话栏里接着问：直接写回答，不用标签（parseBoardReply 没有标签时整段都算回答）
+    /// place：问题按哪一套常用问题解释（圈出来问是 .board，在对话栏里接着问是 .reply）
+    static func boardAsk(_ question: String, hasImage: Bool = true, place: AskPreset.Place = .board) -> String {
+        let (question, detailed) = AskPreset.resolve(question, in: place)
         return pick("""
-        图片是我在白板上框选的手写。
+        \(hasImage ? "图片是我在白板上圈出的手写。" : "")
         【我的问题】\(question)
-        紧扣我框住的内容回答，\(detailed ? Tutor.detailedAnswerRule : "几句话说清楚，必要时写出关键推导。")
+        紧扣我圈出的内容回答，\(detailed ? Tutor.detailedAnswerRule : "几句话说清楚，必要时写出关键推导。")
         """, """
-        The image is handwriting I selected on my whiteboard.
+        \(hasImage ? "The image is handwriting I circled on my whiteboard." : "")
         [My question] \(question)
-        Stick to what I selected. \(detailed ? Tutor.detailedAnswerRule : "A few sentences, with the key derivation if needed.")
+        Stick to what I circled. \(detailed ? Tutor.detailedAnswerRule : "A few sentences, with the key derivation if needed.")
         """)
     }
 

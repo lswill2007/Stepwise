@@ -594,7 +594,7 @@ struct ExportView: View {
                                     .foregroundStyle(selectedBoards.contains(board.id) ? Color.accentColor : Color.secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(board.title).foregroundStyle(.primary)
-                                    Text("\(board.notes.count) 张便签").font(.caption).foregroundStyle(.secondary)
+                                    Text("\(board.notes.count) 条对话").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }

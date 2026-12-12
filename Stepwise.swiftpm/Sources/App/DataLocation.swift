@@ -246,6 +246,8 @@ enum DataLocation {
         var questions = 0
         var notes = 0
         var folders = 0
+        /// 白板块数：只有白板的文件夹也不是空的，不能当成空文件夹覆盖掉
+        var boards = 0
         /// 包括笔记的练习题集
         var allSets = 0
         /// 有 settings.json（API Key 和模型设置）
@@ -254,7 +256,7 @@ enum DataLocation {
         var unreadable = false
 
         /// 只有空的题库文件（例如换位置之前存下的空列表），当成空文件夹
-        var isEmpty: Bool { allSets == 0 && notes == 0 && folders == 0 && !hasSettings && !unreadable }
+        var isEmpty: Bool { allSets == 0 && notes == 0 && folders == 0 && boards == 0 && !hasSettings && !unreadable }
 
         var text: String {
             if unreadable && sets == 0 && notes == 0 { return L("Stepwise 数据（暂时读不出内容，可能还没从 iCloud 下载完）") }
@@ -302,6 +304,14 @@ enum DataLocation {
         if exists(folders) {
             if let data = try? read(folders), let list = try? JSONDecoder().decode([Folder].self, from: data) {
                 s.folders = list.count
+            } else {
+                s.unreadable = true
+            }
+        }
+        let boards = folder.appendingPathComponent(boardsFile)
+        if exists(boards) {
+            if let data = try? read(boards), let list = try? JSONDecoder().decode([Whiteboard].self, from: data) {
+                s.boards = list.count
             } else {
                 s.unreadable = true
             }

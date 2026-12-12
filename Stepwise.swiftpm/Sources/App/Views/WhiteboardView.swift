@@ -1,6 +1,8 @@
 import SwiftUI
 #if os(iOS)
 import PencilKit
+import PhotosUI
+import VisionKit
 #endif
 
 // MARK: - 纸的点阵、方格
@@ -48,7 +50,7 @@ struct PaperPattern: View {
     }
 }
 
-/// 便签的结论图标：对了、再看看、提示、提问
+/// 对话栏里一条回复的结论图标：对了、再看看、提示、提问
 struct BoardVerdictIcon: View {
     let note: BoardNote
     var streaming = false
@@ -94,7 +96,7 @@ struct BoardVerdictIcon: View {
 
 // MARK: - 白板
 
-/// 白板现在显示的位置：画布坐标 p 在屏幕上是 p × zoom − offset。滚动时每一帧都变，单独放，只有便签那一层跟着刷新
+/// 白板现在显示的位置：画布坐标 p 在屏幕上是 p × zoom − offset。滚动时每一帧都变，单独放，只有画布上面那一层（题目、标记）跟着刷新
 final class BoardViewport: ObservableObject {
     @Published var offset: CGPoint = .zero
     @Published var zoom: CGFloat = 1
@@ -108,30 +110,40 @@ final class BoardViewport: ObservableObject {
     }
 }
 
-/// 框选出来的笔迹，等着发给 AI
+/// 圈出来（或框选）的笔迹和贴在纸上的题目，等着发给 AI
 struct BoardSelection: Equatable {
     let id = UUID()
     var strokes: [PKStroke]
     var bounds: CGRect
     /// 要不要画虚线框。框选（套索）出来的自己有选框（见 InkLasso.swift），不再画一个
     var showsFrame = true
+    /// 圈到的题目块（拍照导入、贴在纸上的）
+    var questionIDs: [UUID] = []
 
     static func == (a: BoardSelection, b: BoardSelection) -> Bool { a.id == b.id }
 }
 
-/// 一块白板的画布状态：框选、滚动位置、画布有多大
+/// 一块白板的画布状态：框选、滚动位置、画布有多大、题目块和对话栏
 final class BoardState: ObservableObject {
     @Published var selection: BoardSelection?
     let viewport = BoardViewport()
     weak var canvas: PadCanvasView?
     weak var pattern: BoardPatternView?
     weak var model: HandwritingModel?
-    /// 便签最低写到哪里（画布坐标）：画布至少要这么高，才滚得到
-    var notesBottom: CGFloat = 0
-    /// 量到的每张便签的高度（屏幕上的点）：放新便签时避开它们
-    var stickyHeights: [UUID: CGFloat] = [:]
-    /// 正在拖（或刚拖过）的便签放在最上面
-    @Published var raisedNote: UUID?
+    /// 对话栏里选中的那一条（画布上只标它圈的地方和红线）；nil 是最新的一条
+    @Published var focusedNote: UUID?
+    /// 对话栏输入框里打了一半的字：对话栏在“右边一栏”和“浮着”之间换的时候（转屏、拉左栏）不丢
+    @Published var draft = ""
+    /// 题目块按这个缩放排版：缩放的手势停下来才换（重排网页里的字要一会儿），拖的时候先整块放大缩小着看
+    @Published var layoutZoom: CGFloat = 1
+    /// 贴在纸上的题目块（圈的时候要知道圈没圈到）
+    var blocks: [BoardQuestion] = []
+    /// 量到的每个题目块的高度（纸的坐标）
+    var questionHeights: [UUID: CGFloat] = [:]
+    /// 题目块最低到哪里（纸的坐标）：画布至少要这么高，才滚得到
+    var contentBottom: CGFloat = 0
+    /// 窄屏时对话栏浮在白板右边，盖住了这么宽（屏幕上的点）：翻过去露出来时不算这一块
+    var coveredRight: CGFloat = 0
     /// 打开时回到上次的位置和缩放：白板第一次有了尺寸时用上
     var pendingRestore: ReadingPosition?
     /// 这块白板；打开以后才设，之前的滚动（画布刚排版、还没回到上次的位置）不存
@@ -164,8 +176,23 @@ final class BoardState: ObservableObject {
         pattern?.update(offset: offset, zoom: zoom)
     }
 
+    /// 缩放停下来了：题目块按新的大小重新排版（字才清楚）。放到 2 倍以上不再跟着排大，网页太大很占内存
+    func zoomSettled() {
+        guard let canvas else { return }
+        let target = min(max(canvas.zoomScale, 0.2), 2)
+        if abs(target - layoutZoom) / max(layoutZoom, 0.01) > 0.03 { layoutZoom = target }
+    }
+
     /// 屏幕上看得见的白板有多大。画布本身固定是一个大方块（见 BoardContainerView），比看得见的大，多出来的被裁掉
     var visibleSize: CGSize = .zero
+
+    /// 看得见的那一块（纸的坐标），不算浮着的对话栏盖住的地方
+    var visibleRect: CGRect {
+        guard let canvas, canvas.zoomScale > 0, visibleSize.width > 1 else { return .zero }
+        let z = canvas.zoomScale
+        return CGRect(x: canvas.contentOffset.x / z, y: canvas.contentOffset.y / z,
+                      width: max(1, visibleSize.width - coveredRight) / z, height: visibleSize.height / z)
+    }
 
     /// 画布每次加长这么多（纸的坐标）：一次加一大截，不会每写一行就改一次大小
     private static let growStep: CGFloat = 1200
@@ -176,7 +203,7 @@ final class BoardState: ObservableObject {
         let zoom = max(canvas.zoomScale, 0.01)
         let drawing = model.drawing
         let bottom = drawing.strokes.isEmpty ? 0 : drawing.bounds.maxY
-        let needed = max(2400, bottom + 1200, notesBottom + 800, visibleSize.height / zoom, restoredBottom)
+        let needed = max(2400, bottom + 1200, contentBottom + 1200, visibleSize.height / zoom, restoredBottom)
         let height = (needed / Self.growStep).rounded(.up) * Self.growStep
         let size = CGSize(width: Whiteboard.canvasWidth * zoom, height: height * zoom)
         if abs(canvas.contentSize.width - size.width) > 0.5 || abs(canvas.contentSize.height - size.height) > 0.5 {
@@ -197,6 +224,7 @@ final class BoardState: ObservableObject {
             apply(restore)
         }
         syncViewport()
+        zoomSettled()
     }
 
     /// 回到上次的位置和缩放
@@ -212,17 +240,18 @@ final class BoardState: ObservableObject {
         if offset != canvas.contentOffset { canvas.contentOffset = offset }
     }
 
-    /// 让画布上这一块露出来（便签按屏幕大小算，宽度不随缩放变）；已经看得见就不动
+    /// 让纸上这一块（纸的坐标）露出来；已经看得见就不动，太大时先露出左上角
     func reveal(_ rect: CGRect) {
         guard let canvas, visibleSize.width > 1 else { return }
         let z = canvas.zoomScale
-        let target = CGRect(x: rect.minX * z, y: rect.minY * z, width: rect.width, height: rect.height).insetBy(dx: -20, dy: -20)
+        let target = CGRect(x: rect.minX * z, y: rect.minY * z, width: rect.width * z, height: rect.height * z)
+            .insetBy(dx: -24, dy: -24)
+        let width = max(1, visibleSize.width - coveredRight)
         // 画布比看得见的大，scrollRectToVisible 会把裁掉的那块也当成看得见：按看得见的大小自己算
         var offset = canvas.contentOffset
-        let visible = CGRect(origin: offset, size: visibleSize)
-        if target.maxX > visible.maxX { offset.x = target.maxX - visibleSize.width }
+        if target.maxX > offset.x + width { offset.x = target.maxX - width }
         if target.minX < offset.x { offset.x = target.minX }
-        if target.maxY > visible.maxY { offset.y = target.maxY - visibleSize.height }
+        if target.maxY > offset.y + visibleSize.height { offset.y = target.maxY - visibleSize.height }
         if target.minY < offset.y { offset.y = target.minY }
         offset.x = min(max(0, offset.x), max(0, canvas.contentSize.width - visibleSize.width))
         offset.y = min(max(0, offset.y), max(0, canvas.contentSize.height - visibleSize.height))
@@ -235,7 +264,12 @@ final class BoardState: ObservableObject {
         updateContentSize()
     }
 
-    /// 按圈出的形状选出里面的笔迹：一笔有一半以上在圈里就算
+    /// 题目块在纸上占的地方
+    func frame(of block: BoardQuestion) -> CGRect {
+        block.frame(height: questionHeights[block.id])
+    }
+
+    /// 按圈出的形状选出里面的笔迹（一笔有一半以上在圈里就算）和题目块（一大半在圈里就算）
     func select(polygon: [CGPoint]) {
         guard polygon.count >= 3, let model else { selection = nil; return }
         let path = CGMutablePath()
@@ -250,15 +284,89 @@ final class BoardState: ObservableObject {
             let inside = points.reduce(0) { $0 + (path.contains($1) ? 1 : 0) }
             return inside * 2 >= points.count
         }
-        guard let first = chosen.first else { selection = nil; return }
-        let bounds = chosen.dropFirst().reduce(first.renderBounds) { $0.union($1.renderBounds) }
-        selection = BoardSelection(strokes: chosen, bounds: bounds)
+        // 题目块：均匀取 9 个点，5 个以上在圈里
+        let picked = blocks.filter { block in
+            let f = frame(of: block)
+            guard f.intersects(box) else { return false }
+            var inside = 0
+            for i in 0..<3 {
+                for j in 0..<3 {
+                    let p = CGPoint(x: f.minX + f.width * (CGFloat(i) + 0.5) / 3, y: f.minY + f.height * (CGFloat(j) + 0.5) / 3)
+                    if path.contains(p) { inside += 1 }
+                }
+            }
+            return inside >= 5
+        }
+        let rects = chosen.map(\.renderBounds) + picked.map(frame(of:))
+        guard let first = rects.first else { selection = nil; return }
+        let bounds = rects.dropFirst().reduce(first) { $0.union($1) }
+        selection = BoardSelection(strokes: chosen, bounds: bounds, questionIDs: picked.map(\.id))
     }
 
     /// 圈出来问画的那一笔：沿着它的形状选
     func select(circle stroke: PKStroke) {
         let points = stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
         select(polygon: points)
+    }
+
+    /// 之前圈过的那一处现在的笔迹（重新批改、接着问时用）：一笔有一半以上落在那一块（四周放宽一点）里就算
+    func strokes(in rect: CGRect) -> [PKStroke] {
+        guard let model else { return [] }
+        let area = rect.insetBy(dx: -40, dy: -40)
+        return model.drawing.strokes.filter { stroke in
+            guard stroke.renderBounds.intersects(area) else { return false }
+            let points = stroke.path.interpolatedPoints(by: .distance(6)).map { $0.location.applying(stroke.transform) }
+            guard !points.isEmpty else { return false }
+            return points.filter(area.contains).count * 2 >= points.count
+        }
+    }
+
+    /// 对话栏里那一处的小图：现在那一块的笔迹，高不超过 height、宽不超过 width（屏幕上的点）
+    func thumbnail(of rect: CGRect, width: CGFloat, height: CGFloat) -> UIImage? {
+        // 只截那一块里的笔迹（圈的地方可能还包着很宽的题目块，整块截下来字就太小了）
+        let strokes = strokes(in: rect)
+        guard let first = strokes.first else { return nil }
+        let area = strokes.dropFirst().reduce(first.renderBounds) { $0.union($1.renderBounds) }.insetBy(dx: -10, dy: -10)
+        guard area.width > 1, area.height > 1 else { return nil }
+        let fit = min(width / area.width, height / area.height)
+        let scale = min(2, max(0.02, fit * 2))
+        var image: UIImage?
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            image = PKDrawing(strokes: strokes).image(from: area, scale: scale)
+        }
+        return image
+    }
+
+    /// 拍照导入的题目放在哪里：看得见的地方靠左上，往下找一块没写字、没有别的题目的空地方
+    func spotForQuestion() -> (origin: CGPoint, width: CGFloat) {
+        let visible = visibleRect
+        let margin: CGFloat = 32
+        let left = visible.width > 1 ? visible.minX + margin : margin
+        let width = min(1000, max(420, (visible.width > 1 ? visible.width : 900) - margin * 2), Whiteboard.canvasWidth - left - margin)
+        let y = freeY(x: left, width: width, height: 320, from: max(margin, visible.minY + margin))
+        return (CGPoint(x: left, y: y), width)
+    }
+
+    /// 从 from 往下找第一个放得下 width × height、不压着笔迹和别的题目块的位置（纸的坐标）
+    func freeY(x: CGFloat, width: CGFloat, height: CGFloat, from: CGFloat, excluding: UUID? = nil) -> CGFloat {
+        let column = CGRect(x: x, y: 0, width: width, height: .greatestFiniteMagnitude)
+        let obstacles = (model?.drawing.strokes.map(\.renderBounds) ?? []).filter { $0.intersects(column) }
+            + blocks.filter { $0.id != excluding }.map(frame(of:))
+        var y = from
+        for _ in 0..<200 {
+            let candidate = CGRect(x: x, y: y, width: width, height: height)
+            guard let hit = obstacles.filter({ $0.intersects(candidate) }).max(by: { $0.maxY < $1.maxY }) else { break }
+            y = hit.maxY + 40
+        }
+        return y
+    }
+
+    /// 对话栏里打字问、又没有之前圈过的地方时，问的是哪道题：看得见的里面最靠上的，都看不见就最近的
+    func visibleBlock() -> BoardQuestion? {
+        let visible = visibleRect
+        let shown = blocks.filter { frame(of: $0).intersects(visible) }
+        if let top = shown.min(by: { $0.y < $1.y }) { return top }
+        return blocks.min { abs(frame(of: $0).midY - visible.midY) < abs(frame(of: $1).midY - visible.midY) }
     }
 }
 
@@ -633,7 +741,7 @@ struct BoardCanvas: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, state: state) }
 
-    /// 在笔记画布的基础上：滚动、缩放时挪纸和便签
+    /// 在笔记画布的基础上：滚动、缩放时挪纸和上面一层（题目、标记）
     final class Coordinator: NotebookCanvas.Coordinator, UIGestureRecognizerDelegate {
         let state: BoardState
         var onEdgePull: (() -> Void)?
@@ -662,11 +770,13 @@ struct BoardCanvas: UIViewRepresentable {
         @objc func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             state.updateContentSize()
             state.syncViewport()
+            state.zoomSettled()
         }
     }
 }
 
-/// 白板页：大张的纸，写题目和解答；框选一段发给 AI，回复以便签浮在画布上
+/// 白板页：大张的纸，写题目和解答（也可以拍照导入题目，排好版贴在纸上）；圈出一段发给 AI，
+/// 回复都在右边的对话栏里，可以重新批改、接着问
 struct WhiteboardView: View {
     @EnvironmentObject var store: AppStore
     let boardID: UUID
@@ -674,31 +784,44 @@ struct WhiteboardView: View {
     @StateObject private var ink = NotebookInk()
     @StateObject private var state = BoardState()
     @State private var showSettings = false
+    /// 白板（加上对话栏）有多宽：宽的时候对话栏放在右边一栏，窄的时候浮在白板上
+    @State private var width: CGFloat = 0
+    /// 还没有对话时，用工具栏按钮打开的对话栏（有了对话以后按白板的 notesHidden）
+    @State private var emptyPanelOpen = false
+    @State private var showScanner = false
+    @State private var showPhotoPicker = false
+    @State private var photoItems: [PhotosPickerItem] = []
     @Environment(\.scenePhase) private var scenePhase
+
+    /// 宽到这么多，对话栏才放在右边一栏；再窄就浮在白板上
+    private static let sideBySideWidth: CGFloat = 760
 
     var body: some View {
         if let board = store.board(boardID) {
             let model = ink.model(for: boardID)
-            ZStack(alignment: .topLeading) {
-                BoardCanvas(model: model, tools: ink.tools, state: state, paper: board.paper,
-                            onEdgePull: store.sidebarHidden ? { store.setFullScreen(false) } : nil)
-                BoardOverlay(boardID: boardID, board: board, state: state, viewport: state.viewport)
+            let panelOpen = board.notes.isEmpty ? emptyPanelOpen : !board.notesHidden
+            let side = width >= Self.sideBySideWidth
+            let panelWidth = side ? min(400, max(320, (width * 0.3).rounded())) : max(260, min(width - 40, 360))
+            HStack(spacing: 0) {
+                boardArea(board, model: model, floatingPanel: panelOpen && !side ? panelWidth : nil)
+                if panelOpen && side {
+                    chatPanel(board, floating: false)
+                        .frame(width: panelWidth)
+                        .transition(.move(edge: .trailing))
+                }
             }
-            .background(Ink.paper)
-            .overlay(alignment: .top) { BoardEmptyHint(model: model, hasNotes: !board.notes.isEmpty) }
-            .overlay { InkOptionsDismissLayer(tools: ink.tools) }
-            .overlay(alignment: .bottom) { InkPalette(tools: ink.tools, lassoTitle: L("框选"), alwaysOpen: true) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .navigationTitle(board.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     TopBarClock()
-                    if !board.notes.isEmpty {
+                    importButton
+                    if !board.notes.isEmpty || !board.boardQuestions.isEmpty {
                         Button {
-                            store.mutateBoard(boardID) { $0.notesHidden.toggle() }
+                            withAnimation(.easeInOut(duration: 0.25)) { togglePanel(board) }
                         } label: {
-                            Label(board.notesHidden ? L("显示便签") : L("隐藏便签"),
-                                  systemImage: board.notesHidden ? "note.text" : "eye.slash")
+                            Label(panelOpen ? L("收起对话") : L("显示对话"), systemImage: "sidebar.right")
                         }
                     }
                     Menu {
@@ -718,6 +841,15 @@ struct WhiteboardView: View {
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .fullScreenCover(isPresented: $showScanner) {
+                DocumentScanner { images in
+                    showScanner = false
+                    if !images.isEmpty { importPhotos(images) }
+                }
+                .ignoresSafeArea()
+            }
+            .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 4, matching: .images)
+            .onChange(of: photoItems) { loadPhotos() }
             .onAppear {
                 let boardState = state
                 model.onCircleStroke = { [weak boardState] stroke in boardState?.select(circle: stroke) }
@@ -731,20 +863,35 @@ struct WhiteboardView: View {
                         boardState.selection = nil
                     }
                 }
-                state.notesBottom = Self.notesBottom(board)
+                syncBlocks(board)
                 // 回到上次看到的地方
                 state.pendingRestore = ReadingPosition.load(boardID)
                 state.boardID = boardID
                 state.layout()
             }
-            .onChange(of: board.notes) { old, new in
-                state.notesBottom = Self.notesBottom(board)
+            .onChange(of: board.questions) { old, new in
+                syncBlocks(board)
                 state.updateContentSize()
-                // 新的便签：翻到看得见它的地方
-                if new.count > old.count, let note = new.last {
-                    state.reveal(CGRect(x: note.x, y: note.y, width: Whiteboard.stickyWidth, height: 160))
+                // 刚导入的题目：识别要一会儿，这段时间里那块地方可能写了字，压着就往下挪到空地方；
+                // 再翻到看得见它的地方（画布加长要等一下）
+                if (new?.count ?? 0) > (old?.count ?? 0), var block = new?.last {
+                    let free = state.freeY(x: CGFloat(block.x), width: CGFloat(block.width), height: 320,
+                                           from: CGFloat(block.y), excluding: block.id)
+                    if free > CGFloat(block.y) + 1 {
+                        store.moveBoardQuestion(boardID, block.id, to: CGPoint(x: block.x, y: Double(free)))
+                        block.y = Double(free)
+                    }
+                    let rect = state.frame(of: block)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        state.reveal(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(rect.height, 360)))
+                    }
                 }
             }
+            .onChange(of: board.notes.count) { old, new in
+                // 新的一条：画布上标它
+                if new > old { state.focusedNote = nil }
+            }
+            .onChange(of: panelOpen && !side ? panelWidth : 0) { _, covered in state.coveredRight = covered + (covered > 0 ? 10 : 0) }
             .onChange(of: scenePhase) {
                 if scenePhase != .active {
                     ink.saveAll(wait: scenePhase == .background)
@@ -760,61 +907,164 @@ struct WhiteboardView: View {
         }
     }
 
+    /// floatingPanel：窄屏时浮在白板右边的对话栏有多宽（nil 是不浮着）。
+    /// 放在识别进度、笔的工具条下面一层，不挡住它们
+    private func boardArea(_ board: Whiteboard, model: HandwritingModel, floatingPanel: CGFloat?) -> some View {
+        ZStack(alignment: .topLeading) {
+            BoardCanvas(model: model, tools: ink.tools, state: state, paper: board.paper,
+                        onEdgePull: store.sidebarHidden ? { store.setFullScreen(false) } : nil)
+            BoardOverlay(boardID: boardID, board: board, state: state, viewport: state.viewport,
+                         showsMarks: board.notes.isEmpty ? false : !board.notesHidden)
+        }
+        .overlay(alignment: .trailing) {
+            if let floatingPanel {
+                // 下面让出笔的工具条，浮着的对话栏不挡住“框选”“圈出来问”
+                chatPanel(board, floating: true)
+                    .frame(width: floatingPanel)
+                    .padding(.top, 10)
+                    .padding(.bottom, 84)
+                    .padding(.trailing, 10)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .background(Ink.paper)
+        .overlay(alignment: .top) {
+            if let started = store.boardImports[boardID] {
+                GeneratingBadge(label: L("正在识别题目…"), startedAt: started) { store.stopBoardImport(boardID) }
+                    .padding(.top, 12)
+            } else {
+                BoardEmptyHint(model: model, hasContent: !board.notes.isEmpty || !board.boardQuestions.isEmpty)
+            }
+        }
+        .overlay { InkOptionsDismissLayer(tools: ink.tools) }
+        .overlay(alignment: .bottom) { InkPalette(tools: ink.tools, lassoTitle: L("框选"), alwaysOpen: true) }
+    }
+
+    private func chatPanel(_ board: Whiteboard, floating: Bool) -> some View {
+        BoardChatPanel(boardID: boardID, board: board, state: state, floating: floating) {
+            withAnimation(.easeInOut(duration: 0.25)) { togglePanel(board) }
+        }
+    }
+
+    private func togglePanel(_ board: Whiteboard) {
+        if board.notes.isEmpty {
+            emptyPanelOpen.toggle()
+        } else {
+            store.mutateBoard(boardID) { $0.notesHidden.toggle() }
+        }
+    }
+
+    // MARK: 拍照导入题目
+
+    /// 点一下就打开相机扫描题目（文档扫描：自动找纸的边、校正歪斜，可以拖四个角只框住要的那道题）；
+    /// 按住可以从相册选。模拟器、没有相机时直接从相册选
+    private var importButton: some View {
+        Menu {
+            Button {
+                if readyToImport() { showPhotoPicker = true }
+            } label: {
+                Label("从相册选择", systemImage: "photo.on.rectangle")
+            }
+        } label: {
+            Label("拍照导入题目", systemImage: "camera.viewfinder")
+        } primaryAction: {
+            guard readyToImport() else { return }
+            if VNDocumentCameraViewController.isSupported {
+                showScanner = true
+            } else {
+                showPhotoPicker = true
+            }
+        }
+        .disabled(store.boardImports[boardID] != nil)
+    }
+
+    /// 能不能导入：要先同意把内容发给 AI、选好云端模型（端侧模型做不了拆题）。不行就先说清楚，不去拍
+    private func readyToImport() -> Bool {
+        do {
+            _ = try store.makeClient(for: .split)
+            return true
+        } catch {
+            if !(error is ConsentRequired) { store.errorMessage = error.localizedDescription }
+            return false
+        }
+    }
+
+    private func importPhotos(_ images: [Data]) {
+        let spot = state.spotForQuestion()
+        store.importBoardPhoto(boardID, images: images, at: spot.origin, width: spot.width)
+    }
+
+    private func loadPhotos() {
+        let items = photoItems
+        guard !items.isEmpty else { return }
+        photoItems = []
+        Task {
+            var images: [Data] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let jpeg = await Task.detached(priority: .userInitiated, operation: { ImageUtil.normalizedJPEG(data) }).value {
+                    images.append(jpeg)
+                }
+            }
+            if images.isEmpty {
+                store.errorMessage = L("没有读取到图片")
+            } else {
+                importPhotos(images)
+            }
+        }
+    }
+
+    private func syncBlocks(_ board: Whiteboard) {
+        state.blocks = board.boardQuestions
+        state.contentBottom = board.questionsBottom(heights: state.questionHeights)
+    }
+
     private func savePosition() {
         // 还没来得及排版（刚打开就离开）：留着原来记的位置
         if state.pendingRestore == nil, let position = state.position { ReadingPosition.save(position, for: boardID) }
     }
-
-    /// 便签大概写到哪里（画布坐标）
-    private static func notesBottom(_ board: Whiteboard) -> CGFloat {
-        board.notes.map { CGFloat($0.y) + 400 }.max() ?? 0
-    }
 }
 
-/// 空白板上的一句说明，写了就不显示
+/// 空白板上的一句说明，写了、导入了题目就不显示
 private struct BoardEmptyHint: View {
     @ObservedObject var model: HandwritingModel
-    let hasNotes: Bool
+    let hasContent: Bool
 
     var body: some View {
-        if model.isEmpty && !hasNotes {
-            Label("写下题目和解答，用“框选”圈住一段，点“检查”", systemImage: "lasso.badge.sparkles")
+        if model.isEmpty && !hasContent {
+            Label("写下题目和解答，或者点右上角的相机拍照导入题目；用“框选”圈住一段，点“检查”", systemImage: "lasso.badge.sparkles")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(.regularMaterial, in: Capsule())
                 .padding(.top, 12)
+                .padding(.horizontal, 16)
                 .allowsHitTesting(false)
         }
     }
 }
 
-/// 画布上面的一层：框住的地方、指出的行、便签、框选后的操作条。跟着滚动和缩放挪
+/// 画布上面的一层：贴在纸上的题目、对话栏选中的那一条圈的地方和指出的行、框选后的操作条。跟着滚动和缩放挪
 private struct BoardOverlay: View {
     @EnvironmentObject var store: AppStore
     let boardID: UUID
     let board: Whiteboard
     @ObservedObject var state: BoardState
     @ObservedObject var viewport: BoardViewport
+    /// 对话栏开着：标出选中的那一条
+    let showsMarks: Bool
     /// 框选后操作条的大小：放的时候不超出看得见的白板
     @State private var barSize = CGSize(width: 220, height: 44)
+    /// 正在拖的题目块和拖了多远（屏幕上的点）；手势被打断时自己回到 nil
+    @GestureState private var dragging: (id: UUID, offset: CGSize)?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if !board.notesHidden {
-                marks
-                ForEach(Array(board.notes.enumerated()), id: \.element.id) { i, note in
-                    let spot = viewport.screen(CGPoint(x: note.x, y: note.y))
-                    BoardStickyView(boardID: boardID, note: note, number: i + 1, zoom: viewport.zoom,
-                                    onRaise: { if state.raisedNote != note.id { state.raisedNote = note.id } },
-                                    // 拖大时右边不超出看得见的白板，右下角的斜线一直拿得到
-                                    roomRight: state.visibleSize.width - spot.x - 12,
-                                    onReturn: { putBack(note) })
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.stickyHeights[note.id] = $0 }
-                        .zIndex(state.raisedNote == note.id ? 1 : 0)
-                        .offset(x: spot.x, y: spot.y)
-                }
+            ForEach(board.boardQuestions) { block in
+                questionBlock(block)
             }
+            if showsMarks { marks }
             if let selection = state.selection {
                 let rect = viewport.screen(selection.bounds).insetBy(dx: -8, dy: -8)
                 if selection.showsFrame {
@@ -824,6 +1074,7 @@ private struct BoardOverlay: View {
                         .offset(x: rect.minX, y: rect.minY)
                         .allowsHitTesting(false)
                 }
+                let room = state.visibleSize.width - state.coveredRight
                 BoardActionBar(busy: store.boardJobs[boardID] != nil) { question in
                     send(selection, question: question)
                 } cancel: {
@@ -833,64 +1084,164 @@ private struct BoardOverlay: View {
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
                 // 放在框住的地方上面；太靠上就放下面。框在右边、框得很高时也整条留在看得见的地方（下面让出工具条）
-                .offset(x: min(max(8, rect.minX), max(8, state.visibleSize.width - barSize.width - 8)),
+                .offset(x: min(max(8, rect.minX), max(8, room - barSize.width - 8)),
                         y: min(max(8, rect.minY > 70 ? rect.minY - 56 : rect.maxY + 10),
                                max(8, state.visibleSize.height - barSize.height - 80)))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // 最小给 0：题目块按纸的宽度排版、比白板宽时不撑大白板（不然对话栏被挤到屏幕外），多出来的裁掉
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
     }
 
-    /// 框住的地方淡淡的虚线框和序号；指出的那一行下面一道红色波浪线，前面标号，和便签里的对上
-    private var marks: some View {
-        Canvas { context, _ in
-            for (i, note) in board.notes.enumerated() where !note.minimized {
-                let r = viewport.screen(note.region.rect).insetBy(dx: -6, dy: -6)
-                context.stroke(Path(roundedRect: r, cornerRadius: 8),
-                               with: .color(Color.orange.opacity(0.55)), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
-                let label = context.resolve(Text("\(i + 1)").font(.system(size: 12, weight: .bold)).foregroundColor(.orange))
-                context.draw(label, at: CGPoint(x: r.minX + 4, y: r.minY - 3), anchor: .bottomLeading)
-                for (k, comment) in note.comments.enumerated() {
-                    guard let rect = comment.rect?.rect else { continue }
-                    let line = viewport.screen(rect)
-                    var wave = Path()
-                    let y = line.maxY + 3
-                    wave.move(to: CGPoint(x: line.minX, y: y))
-                    var x = line.minX
-                    var up = true
-                    while x < line.maxX {
-                        let next = min(x + 6, line.maxX)
-                        wave.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: (x + next) / 2, y: y + (up ? -3 : 3)))
-                        up.toggle()
-                        x = next
-                    }
-                    context.stroke(wave, with: .color(Ink.red.opacity(0.7)), lineWidth: 1.4)
-                    let center = CGPoint(x: line.minX - 12, y: line.midY)
-                    context.fill(Path(ellipseIn: CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)),
-                                 with: .color(Ink.red.opacity(0.85)))
-                    let n = context.resolve(Text("\(k + 1)").font(.system(size: 10, weight: .bold)).foregroundColor(.white))
-                    context.draw(n, at: center, anchor: .center)
+    /// 一块题目：按 layoutZoom 排版，再整块缩放到现在的缩放；正文不接触摸（笔照样能在上面写、手指照样能滚动），
+    /// 只有右上角的小标签能拖动、删除
+    @ViewBuilder
+    private func questionBlock(_ block: BoardQuestion) -> some View {
+        let s = state.layoutZoom
+        let drag = dragging?.id == block.id ? dragging?.offset ?? .zero : .zero
+        let origin = viewport.screen(CGPoint(x: block.x, y: block.y))
+        let screenWidth = CGFloat(block.width) * viewport.zoom
+        BoardQuestionView(block: block, layoutZoom: s)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                let height = h / max(s, 0.01)
+                if abs((state.questionHeights[block.id] ?? 0) - height) > 1 {
+                    state.questionHeights[block.id] = height
+                    state.contentBottom = board.questionsBottom(heights: state.questionHeights)
+                    state.updateContentSize()
                 }
+            }
+            .scaleEffect(viewport.zoom / max(s, 0.01), anchor: .topLeading)
+            .offset(x: origin.x + drag.width, y: origin.y + drag.height)
+        BoardQuestionHandle {
+            store.deleteBoardQuestion(boardID, block.id)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .updating($dragging) { value, state, _ in state = (block.id, value.translation) }
+                .onEnded { value in
+                    let z = max(viewport.zoom, 0.01)
+                    // 放下时位置和偏移同时换，不加动画，免得闪一下
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        store.moveBoardQuestion(boardID, block.id,
+                                                to: CGPoint(x: block.x + value.translation.width / z,
+                                                            y: block.y + value.translation.height / z))
+                    }
+                }
+        )
+        .fixedSize()
+        // 靠题目块右上角：放进和题目块一样宽、靠右对齐的框里（改对齐线会把这一层别的东西一起挪开）
+        .frame(width: max(screenWidth, 1), alignment: .trailing)
+        .offset(x: origin.x + drag.width + 6, y: origin.y + drag.height - 14)
+    }
+
+    /// 对话栏选中的那一条（默认最新的）：圈的地方淡淡的虚线框和序号；指出的那一行下面一道红色波浪线，前面标号，和对话栏里的对上
+    private var marks: some View {
+        let places = board.placeNumbers
+        let note = state.focusedNote.flatMap { id in board.notes.first { $0.id == id } } ?? board.notes.last
+        return Canvas { context, _ in
+            guard let note else { return }
+            let r = viewport.screen(note.region.rect).insetBy(dx: -6, dy: -6)
+            context.stroke(Path(roundedRect: r, cornerRadius: 8),
+                           with: .color(Color.orange.opacity(0.6)), style: StrokeStyle(lineWidth: 1.3, dash: [5, 4]))
+            if let n = places[note.id] {
+                let label = context.resolve(Text("\(n)").font(.system(size: 12, weight: .bold)).foregroundColor(.orange))
+                context.draw(label, at: CGPoint(x: r.minX + 4, y: r.minY - 3), anchor: .bottomLeading)
+            }
+            for (k, comment) in note.comments.enumerated() {
+                guard let rect = comment.rect?.rect else { continue }
+                let line = viewport.screen(rect)
+                var wave = Path()
+                let y = line.maxY + 3
+                wave.move(to: CGPoint(x: line.minX, y: y))
+                var x = line.minX
+                var up = true
+                while x < line.maxX {
+                    let next = min(x + 6, line.maxX)
+                    wave.addQuadCurve(to: CGPoint(x: next, y: y), control: CGPoint(x: (x + next) / 2, y: y + (up ? -3 : 3)))
+                    up.toggle()
+                    x = next
+                }
+                context.stroke(wave, with: .color(Ink.red.opacity(0.7)), lineWidth: 1.4)
+                let center = CGPoint(x: line.minX - 12, y: line.midY)
+                context.fill(Path(ellipseIn: CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)),
+                             with: .color(Ink.red.opacity(0.85)))
+                let n = context.resolve(Text("\(k + 1)").font(.system(size: 10, weight: .bold)).foregroundColor(.white))
+                context.draw(n, at: center, anchor: .center)
             }
         }
         .allowsHitTesting(false)
     }
 
-    /// 便签放回框住的地方旁边，翻过去让它露出来
-    private func putBack(_ note: BoardNote) {
-        guard let spot = store.returnBoardNote(boardID, note.id, stickyHeights: state.stickyHeights) else { return }
-        state.raisedNote = note.id
-        state.reveal(CGRect(x: spot.x, y: spot.y, width: note.width, height: state.stickyHeights[note.id] ?? 160))
-    }
-
     private func send(_ selection: BoardSelection, question: String?) {
-        guard let export = BoardExport.make(selection.strokes) else { return }
-        store.askBoard(boardID, region: selection.bounds, lines: export.lines, image: export.image, question: question,
-                       stickyHeights: state.stickyHeights)
+        let export = BoardExport.make(selection.strokes)
+        guard export != nil || !selection.questionIDs.isEmpty else { return }
+        let topic = selection.questionIDs.first
+            ?? board.question(near: selection.bounds, heights: state.questionHeights)?.id
+        store.askBoard(boardID, BoardAsk(region: selection.bounds, lines: export?.lines ?? [], image: export?.image,
+                                         question: question, questionID: topic,
+                                         questionCircled: !selection.questionIDs.isEmpty))
         state.selection = nil
+        state.focusedNote = nil
         // 发出去了：框选的选框也放下
         state.model?.tools.selection?.drop()
+    }
+}
+
+/// 贴在纸上的一块题目：题干、各小问（LaTeX 排版）、从照片上裁下来的图。按 layoutZoom 排版
+private struct BoardQuestionView: View {
+    let block: BoardQuestion
+    let layoutZoom: CGFloat
+
+    var body: some View {
+        let s = layoutZoom
+        VStack(alignment: .leading, spacing: 10 * s) {
+            RichText(block.displayText, scale: Whiteboard.questionTextScale * Double(s))
+            ForEach(block.imageIDs, id: \.self) { id in
+                if let image = ImageStore.cgImage(id) {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: CGFloat(block.width) * s * 0.8, maxHeight: 320 * s, alignment: .leading)
+                }
+            }
+        }
+        .padding(Whiteboard.questionPadding * s)
+        .frame(width: CGFloat(block.width) * s, alignment: .leading)
+        // 按内容排多高就多高：不然图会被白板的高度挤小，甚至挤没
+        .fixedSize(horizontal: false, vertical: true)
+        .background(RoundedRectangle(cornerRadius: 10 * s).fill(Ink.blue.opacity(0.035)))
+        .overlay(RoundedRectangle(cornerRadius: 10 * s).stroke(Ink.blue.opacity(0.28), lineWidth: 1))
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("题目"))
+    }
+}
+
+/// 题目块右上角的小标签：按住拖动题目，菜单里可以删除
+private struct BoardQuestionHandle: View {
+    let delete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "line.3.horizontal")
+            Text("题目")
+            Menu {
+                Button("删除题目", systemImage: "trash", role: .destructive, action: delete)
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 22, height: 20).contentShape(Rectangle())
+            }
+            .accessibilityLabel("题目操作")
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Ink.blue)
+        .padding(.leading, 9).padding(.trailing, 4).padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Ink.blue.opacity(0.25)))
+        .contentShape(Capsule())
+        .accessibilityHint("拖动可以移动题目")
     }
 }
 
@@ -966,211 +1317,436 @@ private struct BoardActionBar: View {
     }
 }
 
-/// 一张便签：结论、回复，下面按序号列出指出的几行。可以拖动、收起、删除；双击放大
-private struct BoardStickyView: View {
+// MARK: - 对话栏
+
+/// 白板右边的对话栏：圈出来检查、提问的每一处，回复按先后排下来；每条检查都能重新批改，
+/// 下面可以打字接着问。点哪一条，白板上就标出那一条圈的地方和红线
+private struct BoardChatPanel: View {
     @EnvironmentObject var store: AppStore
     let boardID: UUID
-    let note: BoardNote
-    let number: Int
-    let zoom: CGFloat
-    /// 开始拖：放到最上面
-    var onRaise: () -> Void = {}
-    /// 便签左边到看得见的白板右边还有多宽（屏幕上的点）：拖大不超过这么宽
-    var roomRight: CGFloat = .infinity
-    /// 放回框住的地方旁边
-    var onReturn: () -> Void = {}
-    @State private var drag: CGSize = .zero
-    @State private var enlarged = false
-    /// 正在拖右下角：拖到的倍数。拖的时候先整张缩放着看（快），松手再按新大小排字（清楚）
-    @State private var resizing: CGFloat?
+    let board: Whiteboard
+    @ObservedObject var state: BoardState
+    /// 窄屏时浮在白板上（圆角、阴影）
+    let floating: Bool
+    let close: () -> Void
+    @State private var confirmClear = false
+    @FocusState private var inputFocused: Bool
+    private let bottomID = "bottom"
 
-    private var streaming: Bool { store.boardJobs[boardID] == note.id }
+    private var busy: Bool { store.boardJobs[boardID] != nil }
+    /// 选中的那一条（默认最新的）
+    private var focused: BoardNote? {
+        state.focusedNote.flatMap { id in board.notes.first { $0.id == id } } ?? board.notes.last
+    }
 
     var body: some View {
-        Group {
-            if note.minimized { badge } else { card }
-        }
-        .offset(drag)
-        .sheet(isPresented: $enlarged) { enlargedView }
-    }
-
-    /// 收起：一个小标签，点一下展开
-    private var badge: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.2)) { store.mutateBoardNote(boardID, note.id) { $0.minimized = false } }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: BoardVerdictIcon.icon(note)).foregroundStyle(BoardVerdictIcon.color(note))
-                Text("\(number)").font(.caption.weight(.bold)).foregroundStyle(.primary)
-            }
-            .font(.callout)
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(Ink.note, in: Capsule())
-            .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
-        }
-        .buttonStyle(.plain)
-        .gesture(moveGesture)
-        .accessibilityLabel("展开便签 \(number)")
-    }
-
-    private var card: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let places = board.placeNumbers
+        VStack(spacing: 0) {
             header
-            if !note.text.isEmpty {
-                RichText(note.text, scale: 0.86 * note.sizeScale)
-                    .fixedSize(horizontal: false, vertical: true)
-                    // 文字在网页视图里，点击会被它吃掉：盖一层透明的来接双击
-                    .overlay {
-                        Color.clear.contentShape(Rectangle()).onTapGesture(count: 2) { enlarged = true }
-                    }
+            Divider()
+            if board.notes.isEmpty {
+                emptyState
+            } else {
+                list(places)
             }
-            ForEach(Array(note.comments.enumerated()), id: \.offset) { k, comment in
-                commentRow(k + 1, comment)
-            }
-            // 一直到写完都显示在最下面：还没出字时是“正在检查…”，出字以后是“还在写…”，都可以停止
-            if streaming {
-                GeneratingBadge(label: note.text.isEmpty ? (note.isCheck ? L("正在检查…") : L("正在写…")) : L("还在写…"),
-                                startedAt: note.createdAt, compact: true) { store.stopBoardJob(boardID) }
+            if !board.notes.isEmpty || !board.boardQuestions.isEmpty {
+                Divider()
+                input(places)
             }
         }
-        .padding(12)
-        .padding(.bottom, streaming ? 0 : 8)
-        .frame(width: note.width, alignment: .leading)
-        .background(Ink.note, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(alignment: .bottomTrailing) { if !streaming { resizeGrip } }
-        // 一条胶带
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.45))
-                .frame(width: 70, height: 16)
-                .rotationEffect(.degrees(-3))
-                .offset(y: -8)
-                .allowsHitTesting(false)
-        }
-        .shadow(color: .black.opacity(0.16), radius: 6, x: 1, y: 3)
-        .scaleEffect((resizing ?? note.sizeScale) / note.sizeScale, anchor: .topLeading)
-    }
-
-    /// 右下角的三道斜线：拖它放大、缩小便签（字跟着变大变小）；点两下回到原来的大小
-    private var resizeGrip: some View {
-        Canvas { context, size in
-            for k in 0..<3 {
-                let d = CGFloat(k) * 4 + 4
-                var line = Path()
-                line.move(to: CGPoint(x: size.width - 6 - d, y: size.height - 6))
-                line.addLine(to: CGPoint(x: size.width - 6, y: size.height - 6 - d))
-                context.stroke(line, with: .color(.secondary.opacity(0.7)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+        .background(Ink.sidebar, in: RoundedRectangle(cornerRadius: floating ? 14 : 0))
+        .clipShape(RoundedRectangle(cornerRadius: floating ? 14 : 0))
+        // 放在右边一栏时底色一直铺到导航栏下面（裁剪之后再铺，不然被裁掉）；浮着时是一张圆角卡片
+        .background { if !floating { Ink.sidebar.ignoresSafeArea() } }
+        .overlay {
+            if floating {
+                RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.2))
+            } else {
+                HStack { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5); Spacer() }
+                    .allowsHitTesting(false)
             }
         }
-        .frame(width: 30, height: 30)
-        .contentShape(Rectangle())
-        .gesture(resizeGesture)
-        .onTapGesture(count: 2) { setScale(1) }
-        .accessibilityLabel("拖动调整便签大小")
-    }
-
-    /// 按横着拖了多远算倍数：右下角跟着手指走
-    private var resizeGesture: some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .global)
-            .onChanged { value in
-                if resizing == nil { onRaise() }
-                let start = note.width
-                // 已经比这还大（白板缩小了、便签在边上）就不再变大，但不逼它变小
-                let largest = max(note.sizeScale, min(Whiteboard.stickyScales.upperBound, roomRight / Whiteboard.stickyWidth))
-                resizing = min(Self.clamp(note.sizeScale * (start + value.translation.width) / start), largest)
-            }
-            .onEnded { _ in
-                if let resizing { setScale(resizing) }
-            }
-    }
-
-    private static func clamp(_ s: CGFloat) -> CGFloat {
-        min(max(s, Whiteboard.stickyScales.lowerBound), Whiteboard.stickyScales.upperBound)
-    }
-
-    /// 存下新的倍数；换大小和拿掉预览同时做，不加动画，免得闪一下
-    private func setScale(_ s: CGFloat) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            let value = abs(s - 1) < 0.04 ? nil : Double(s)
-            if note.scale != value { store.mutateBoardNote(boardID, note.id) { $0.scale = value } }
-            resizing = nil
+        .shadow(color: .black.opacity(floating ? 0.18 : 0), radius: 12, y: 4)
+        .confirmationDialog("清空这块白板上的所有对话？", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("清空对话", role: .destructive) { store.clearBoardNotes(boardID) }
+        } message: {
+            Text("白板上的笔迹和题目不受影响。")
         }
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Text("\(number)").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-            BoardVerdictIcon(note: note, streaming: streaming)
-            Text(BoardVerdictIcon.title(note))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(note.isCheck ? BoardVerdictIcon.color(note) : Color.primary)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            // 正在写时，停止按钮在下面的状态胶囊里
-            if !streaming {
+        HStack(spacing: 10) {
+            Label("对话", systemImage: "bubble.left.and.text.bubble.right")
+                .font(.headline)
+                .labelStyle(.titleAndIcon)
+            Spacer()
+            if !board.notes.isEmpty {
                 Menu {
-                    Button("放大查看", systemImage: "arrow.up.left.and.arrow.down.right") { enlarged = true }
-                    Button("放回框住的地方旁边", systemImage: "arrow.uturn.backward") { onReturn() }
-                    Button("删除便签", systemImage: "trash", role: .destructive) { store.deleteBoardNote(boardID, note.id) }
+                    Button("清空对话", systemImage: "trash", role: .destructive) { confirmClear = true }
                 } label: {
-                    Image(systemName: "ellipsis").font(.caption).foregroundStyle(.secondary).frame(width: 24, height: 20)
+                    Image(systemName: "ellipsis.circle").frame(width: 30, height: 30).contentShape(Rectangle())
                 }
+                .accessibilityLabel("对话操作")
             }
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { store.mutateBoardNote(boardID, note.id) { $0.minimized = true } }
-            } label: {
-                Image(systemName: "minus").font(.caption.weight(.semibold))
+            Button(action: close) {
+                Image(systemName: "sidebar.right").frame(width: 30, height: 30).contentShape(Rectangle())
             }
-            .buttonStyle(InkTextButtonStyle(color: .secondary))
-            .accessibilityLabel("收起便签")
+            .accessibilityLabel("收起对话")
         }
-        // 按住标题拖动便签
-        .contentShape(Rectangle())
-        .gesture(moveGesture)
+        .padding(.leading, 16).padding(.trailing, 8)
+        .frame(height: 48)
     }
 
-    private func commentRow(_ n: Int, _ comment: BoardComment) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("\(n)")
-                .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 16, height: 16)
-                .background(Ink.red.opacity(0.85), in: Circle())
-                .padding(.top, 2)
-            RichText(comment.note, scale: 0.78 * note.sizeScale)
-                .fixedSize(horizontal: false, vertical: true)
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            Image(systemName: "lasso.badge.sparkles")
+                .font(.system(size: 34))
+                .foregroundStyle(.secondary)
+            Text("用“框选”或“圈出来问”圈住一段，点“检查”或“提问”，回复会出现在这里。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if !board.boardQuestions.isEmpty {
+                Text("也可以在下面直接问贴在白板上的题目。")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+            Spacer()
         }
+        .padding(24)
+        .frame(maxWidth: .infinity)
     }
 
-    /// 拖动便签：按屏幕坐标量拖了多远。按便签自己的坐标量的话，便签一动，量的起点也跟着动，会来回抖
-    private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .onChanged { value in
-                if drag == .zero { onRaise() }
-                drag = value.translation
-            }
-            .onEnded { value in
-                let z = max(zoom, 0.01)
-                // 放下时位置和偏移同时换，不加动画，免得闪一下
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    store.mutateBoardNote(boardID, note.id) { n in
-                        n.x = max(0, n.x + value.translation.width / z)
-                        n.y = max(0, n.y + value.translation.height / z)
+    private func list(_ places: [UUID: Int]) -> some View {
+        let focusedID = focused?.id
+        let streamingID = store.boardJobs[boardID]
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    ForEach(board.notes) { note in
+                        BoardEntryView(boardID: boardID, note: note, place: places[note.id],
+                                       focused: note.id == focusedID, streaming: streamingID == note.id, busy: busy,
+                                       state: state,
+                                       onFocus: { focus(note) },
+                                       onRecheck: { recheck(note) })
+                            .id(note.id)
                     }
-                    drag = .zero
+                    Color.clear.frame(height: 1).id(bottomID)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 16)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            // 打开时停在最新的一条；回复排版时变高也保持在最下面
+            .defaultScrollAnchor(.bottom)
+            // 回复是网页排版的，排好以后才知道多高：过一会儿再滚一次，停在最下面
+            .onAppear {
+                proxy.scrollTo(bottomID, anchor: .bottom)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { proxy.scrollTo(bottomID, anchor: .bottom) }
+            }
+            .onChange(of: board.notes.count) { old, new in
+                if new > old { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(bottomID, anchor: .bottom) } }
+            }
+            // 正在写的是最后一条：跟着往下滚
+            .onChange(of: streamingID.flatMap { id in board.notes.last(where: { $0.id == id })?.text.count }) {
+                if streamingID != nil, streamingID == board.notes.last?.id { proxy.scrollTo(bottomID, anchor: .bottom) }
+            }
+        }
+    }
+
+    /// 下面的输入框：接着问选中的那一处（没有对话时问贴在白板上的题目）
+    private func input(_ places: [UUID: Int]) -> some View {
+        let target = focused
+        let place = target.flatMap { places[$0.id] }
+        let empty = state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // 还没圈过（只问贴在纸上的题目）时用圈出来问的那一套常用问题
+        let presets = AskPreset.presets(for: board.notes.isEmpty ? .board : .reply)
+        return VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(presets) { preset in
+                        Button(preset.label) { followUp(preset.label) }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .tint(Ink.blue)
+                    }
                 }
             }
+            .disabled(busy)
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(place.map { String(localized: "接着问第 \($0) 处…") } ?? L("问白板上的题目…"),
+                          text: $state.draft, axis: .vertical)
+                    .lineLimit(1...4)
+                    .focused($inputFocused)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                    .onSubmit { send() }
+                Button(action: send) {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+                }
+                .disabled(empty || busy)
+                .accessibilityLabel("发送")
+            }
+            if busy {
+                Text("正在回复，稍等一下").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+    }
+
+    private func send() {
+        let q = state.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !busy else { return }
+        state.draft = ""
+        inputFocused = false
+        followUp(q)
+    }
+
+    // MARK: 动作
+
+    /// 选中一条：白板上标它，并翻到它圈的地方
+    private func focus(_ note: BoardNote) {
+        state.focusedNote = note.id
+        state.reveal(note.region.rect)
+    }
+
+    /// 这一处现在的样子：第一次圈的那块地方（四周放宽一点）里现在的笔迹。
+    /// 每次都从第一次圈的地方找，不从上一次找到的范围找，不然范围一次比一次大。
+    /// 第一次只圈了题目、没圈到笔迹：解答写在题目下面，到下面去找
+    private func current(place placeID: UUID) -> (region: CGRect, export: BoardExport.Result?, bounds: CGRect?) {
+        let origin = board.notes.first { $0.id == placeID } ?? board.notes.last { $0.placeID == placeID }
+        var region = origin?.region.rect ?? .zero
+        var strokes = state.strokes(in: region)
+        if strokes.isEmpty, let id = origin?.questionID, let block = board.boardQuestions.first(where: { $0.id == id }) {
+            let frame = state.frame(of: block)
+            // 下面一直到下一道题（或者离得太远）为止
+            let next = board.boardQuestions.map { state.frame(of: $0) }
+                .filter { $0.minY > frame.maxY && min($0.maxX, frame.maxX) > max($0.minX, frame.minX) }
+                .map(\.minY).min() ?? .greatestFiniteMagnitude
+            let bottom = min(next - 20, frame.maxY + Whiteboard.answerReach)
+            region = CGRect(x: frame.minX, y: frame.maxY, width: frame.width, height: max(1, bottom - frame.maxY))
+            strokes = state.strokes(in: region)
+        }
+        let bounds = strokes.first.map { first in strokes.dropFirst().reduce(first.renderBounds) { $0.union($1.renderBounds) } }
+        return (region, BoardExport.make(strokes), bounds)
+    }
+
+    /// 这一处第一次圈的时候，题目是不是圈进来的（不是按位置猜的）
+    private func questionCircled(place placeID: UUID, questionID: UUID?) -> Bool {
+        guard let id = questionID, let block = board.boardQuestions.first(where: { $0.id == id }),
+              let region = board.notes.first(where: { $0.id == placeID })?.region.rect else { return false }
+        let frame = state.frame(of: block)
+        let overlap = frame.intersection(region)
+        return !overlap.isNull && overlap.width * overlap.height >= frame.width * frame.height * 0.5
+    }
+
+    /// 重新批改这一处：按现在的笔迹再检查一次，回复接在最下面
+    private func recheck(_ note: BoardNote) {
+        guard !busy else { return }
+        let placeID = note.placeID
+        let now = current(place: placeID)
+        guard let export = now.export, let bounds = now.bounds else {
+            store.errorMessage = L("这一处的笔迹已经擦掉了，在白板上重新圈一下吧。")
+            return
+        }
+        let topic = board.notes.first { $0.id == placeID }?.questionID ?? note.questionID
+        store.askBoard(boardID, BoardAsk(kind: .recheck, region: bounds, lines: export.lines, image: export.image,
+                                         question: nil, about: placeID, questionID: topic,
+                                         questionCircled: questionCircled(place: placeID, questionID: topic)))
+        state.focusedNote = nil
+    }
+
+    /// 接着问选中的那一处；还没有对话时问看得见的那道题
+    private func followUp(_ question: String) {
+        guard !busy else { return }
+        if let target = focused {
+            let placeID = target.placeID
+            let now = current(place: placeID)
+            let topic = target.questionID ?? board.notes.first { $0.id == placeID }?.questionID
+            store.askBoard(boardID, BoardAsk(kind: .followUp, region: now.bounds ?? now.region,
+                                             lines: now.export?.lines ?? [], image: now.export?.image,
+                                             question: question, about: placeID, questionID: topic,
+                                             questionCircled: questionCircled(place: placeID, questionID: topic)))
+        } else if let block = state.visibleBlock() {
+            store.askBoard(boardID, BoardAsk(kind: .followUp, region: state.frame(of: block), question: question,
+                                             questionID: block.id, questionCircled: true))
+        }
+        state.focusedNote = nil
+    }
+}
+
+/// 对话栏里的一条：右边是问了什么（第几处、那一处的小图、问的话），下面是回复
+private struct BoardEntryView: View {
+    @EnvironmentObject var store: AppStore
+    let boardID: UUID
+    let note: BoardNote
+    let place: Int?
+    let focused: Bool
+    let streaming: Bool
+    let busy: Bool
+    let state: BoardState
+    let onFocus: () -> Void
+    let onRecheck: () -> Void
+    @State private var thumbnail: UIImage?
+    @State private var enlarged = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            request
+            reply
+        }
+        .sheet(isPresented: $enlarged) { enlargedView }
+        .task(id: note.region) {
+            thumbnail = note.noteKind == .followUp ? nil : state.thumbnail(of: note.region.rect, width: 220, height: 64)
+        }
+    }
+
+    private var requestTitle: String {
+        switch note.noteKind {
+        case .circle: return note.isCheck ? L("检查") : L("提问")
+        case .recheck: return L("重新批改")
+        case .followUp: return L("接着问")
+        }
+    }
+
+    /// 问了什么：点一下在白板上标出那一处
+    private var request: some View {
+        HStack {
+            Spacer(minLength: 36)
+            VStack(alignment: .trailing, spacing: 6) {
+                Button(action: onFocus) {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 6) {
+                            if let place {
+                                Text("第 \(place) 处")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .overlay(Capsule().stroke(Color.orange.opacity(0.6)))
+                            } else {
+                                Text("题目").font(.caption.weight(.bold)).foregroundStyle(Ink.blue)
+                            }
+                            Text(requestTitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let thumbnail {
+                            Image(uiImage: thumbnail)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 220, maxHeight: 64, alignment: .trailing)
+                                .padding(6)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(focused ? Color.orange.opacity(0.7) : Color.secondary.opacity(0.2)))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("在白板上标出这一处")
+                if let q = note.question {
+                    Text(q)
+                        .font(.callout)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Ink.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var reply: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if note.isCheck {
+                HStack(spacing: 6) {
+                    BoardVerdictIcon(note: note, streaming: streaming)
+                    Text(BoardVerdictIcon.title(note))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(BoardVerdictIcon.color(note))
+                }
+            }
+            if !note.text.isEmpty {
+                RichText(note.text, scale: 0.9, remember: !streaming)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // 文字在网页视图里，点击会被它吃掉：盖一层透明的来接，点了在白板上标出这一处
+                    .overlay {
+                        Color.clear.contentShape(Rectangle()).onTapGesture(perform: onFocus)
+                    }
+            }
+            ForEach(Array(note.comments.enumerated()), id: \.offset) { k, comment in
+                HStack(alignment: .top, spacing: 8) {
+                    Text("\(k + 1)")
+                        .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 16, height: 16)
+                        .background(Ink.red.opacity(0.85), in: Circle())
+                        .padding(.top, 2)
+                    RichText(comment.note, scale: 0.82, remember: !streaming)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if streaming {
+                GeneratingBadge(label: note.text.isEmpty ? (note.isCheck ? L("正在检查…") : L("正在写…")) : L("还在写…"),
+                                startedAt: note.createdAt, compact: true) { store.stopBoardJob(boardID) }
+            } else {
+                footer
+            }
+        }
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(note.isCheck ? BoardVerdictIcon.color(note).opacity(0.7) : Ink.blue.opacity(0.6))
+                .frame(width: focused ? 3 : 2)
+        }
+    }
+
+    /// 放不下（窄的对话栏、英文字长）时“在白板上看”只留图标，不折成两行
+    private var footer: some View {
+        ViewThatFits(in: .horizontal) {
+            footerRow(compact: false)
+            footerRow(compact: true)
+        }
+    }
+
+    private func footerRow(compact: Bool) -> some View {
+        HStack(spacing: 14) {
+            if note.isCheck {
+                Button(action: onRecheck) {
+                    Label("重新批改", systemImage: "arrow.clockwise")
+                }
+                .disabled(busy)
+            }
+            Button(action: onFocus) {
+                if compact {
+                    Label("在白板上看", systemImage: "scope").labelStyle(.iconOnly)
+                } else {
+                    Label("在白板上看", systemImage: "scope")
+                }
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Button("放大查看", systemImage: "arrow.up.left.and.arrow.down.right") { enlarged = true }
+                Button("删除这条", systemImage: "trash", role: .destructive) { store.deleteBoardNote(boardID, note.id) }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 28, height: 22).contentShape(Rectangle())
+            }
+            .accessibilityLabel("更多")
+        }
+        .font(.caption.weight(.medium))
+        .lineLimit(1)
+        .buttonStyle(InkTextButtonStyle(color: Ink.blue))
     }
 
     private var enlargedView: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Label(BoardVerdictIcon.title(note), systemImage: BoardVerdictIcon.icon(note))
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(BoardVerdictIcon.color(note))
+                    if let q = note.question {
+                        Text(q).font(.title3.weight(.semibold))
+                    } else {
+                        Label(BoardVerdictIcon.title(note), systemImage: BoardVerdictIcon.icon(note))
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(BoardVerdictIcon.color(note))
+                    }
                     RichText(note.text, scale: 1.15)
                     ForEach(Array(note.comments.enumerated()), id: \.offset) { k, comment in
                         HStack(alignment: .top, spacing: 10) {
@@ -1184,7 +1760,7 @@ private struct BoardStickyView: View {
                 }
                 .padding(24)
             }
-            .navigationTitle("便签 \(number)")
+            .navigationTitle(place.map { String(localized: "第 \($0) 处") } ?? L("题目"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { enlarged = false } }

@@ -176,7 +176,7 @@ struct SidebarView: View {
                 deletingBoard = nil
             }
         } message: {
-            Text("白板上的笔迹和便签都会删除，不能恢复。")
+            Text("白板上的笔迹、题目和对话都会删除，不能恢复。")
         }
         // 题集以前点了“删除”马上就删：手写作答都在里面，删之前问一下
         .confirmationDialog(
@@ -592,11 +592,14 @@ struct BoardRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(board.title).font(.body.weight(selected ? .semibold : .medium)).lineLimit(2)
                 HStack(spacing: 6) {
-                    if store.boardJobs[board.id] != nil {
+                    if store.boardImports[board.id] != nil {
+                        ProgressView().controlSize(.mini)
+                        Text("正在识别题目…")
+                    } else if store.boardJobs[board.id] != nil {
                         ProgressView().controlSize(.mini)
                         Text("正在回复…")
                     } else {
-                        Text(board.notes.isEmpty ? L("还没有便签") : String(localized: "\(board.notes.count) 张便签"))
+                        Text(board.notes.isEmpty ? L("还没有对话") : String(localized: "\(board.notes.count) 条对话"))
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
