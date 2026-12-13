@@ -522,6 +522,13 @@ extension AppStore {
             if !(error is ConsentRequired) { errorMessage = error.localizedDescription }
             return
         }
+        // 端侧模型：看不了图时，圈的是手写块（没有文字可以代替）就直接说明；圈的是文字就按那一块的文字回答，不带截图
+        let onDevice = client.config.isOnDevice
+        let image = onDevice && !client.config.canSeeImages ? nil : image
+        if onDevice, !client.config.canSeeImages, block.kind == .canvas {
+            errorMessage = Self.cannotSeeHandwriting.localizedDescription
+            return
+        }
         let comment = NoteComment(blockID: blockID, region: region, question: question)
         mutateNote(docID) { $0.comments = ($0.comments ?? []) + [comment] }
         // 手写块没有文字：用它上面那一块笔记当上下文
@@ -530,8 +537,10 @@ extension AppStore {
             context = doc.blocks[..<i].last(where: { $0.kind == .text })?.text ?? ""
         }
         let parts: [LLMContent] = (image.map { [LLMContent.image($0)] } ?? [])
-            + [.text(Tutor.noteCircleInstruction(block: context, question: question, hasImage: image != nil))]
-        let system = Tutor.noteAskSystem(doc: doc)
+            + [.text(onDevice ? TutorOnDevice.noteCircle(block: context, question: question, hasImage: image != nil)
+                     : Tutor.noteCircleInstruction(block: context, question: question, hasImage: image != nil))]
+        // 端侧模型放不下整篇笔记（云端的系统提示词里带着全文）：只带圈住的那一块
+        let system = onDevice ? TutorOnDevice.noteSystem(title: doc.title) : Tutor.noteAskSystem(doc: doc)
         noteJobs[docID] = NoteJob(label: L("正在回答…"), commentID: comment.id)
         noteTasks[docID] = Task { [weak self] in
             var full = ""
@@ -579,9 +588,12 @@ extension AppStore {
         if block.kind == .exercise, let qID = block.questionID, let q = question(doc.exerciseSetID, qID) {
             source = q.content
         }
-        let system = Tutor.noteAskSystem(doc: doc)
-        let messages = [LLMMessage(role: .user, parts: [.text(Tutor.noteAskInstruction(
-            selection: selection, block: source, question: prompt, exerciseCount: exerciseCount))])]
+        // 端侧模型放不下整篇笔记：只带选中的内容和它所在的那一块（出练习题用不了端侧模型，上面 makeClient 已经拦下）
+        let onDevice = client.config.isOnDevice
+        let system = onDevice ? TutorOnDevice.noteSystem(title: doc.title) : Tutor.noteAskSystem(doc: doc)
+        let instruction = onDevice ? TutorOnDevice.noteAsk(selection: selection, block: source, question: prompt)
+            : Tutor.noteAskInstruction(selection: selection, block: source, question: prompt, exerciseCount: exerciseCount)
+        let messages = [LLMMessage(role: .user, parts: [.text(instruction)])]
 
         if makesExercise {
             noteJobs[docID] = NoteJob(label: exerciseCount > 1 ? String(localized: "正在出 \(exerciseCount) 道题…") : L("正在出题…"), afterBlock: blockID)

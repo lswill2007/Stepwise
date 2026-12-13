@@ -19,6 +19,8 @@ struct RequestOptions {
     /// 最多等服务器多少秒开始回应（收到响应头为止）；超过就当连不上。nil 不限（正式请求：推理模型可能想很久）。
     /// 只管“连上之前”，连上以后模型想多久都不受影响
     var responseTimeout: TimeInterval? = nil
+    /// 要端侧模型按固定结构回答（检查的判定、标错的行）；云端模型不理会
+    var structured: StructuredReply? = nil
 }
 
 struct LLMError: LocalizedError {
@@ -50,7 +52,9 @@ struct LLMClient {
     // MARK: - 对外接口
 
     func stream(system: String, messages: [LLMMessage], options: RequestOptions = RequestOptions()) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
+        // Apple 端侧模型：不走网络，也没有 Key
+        if config.isOnDevice { return onDeviceStream(system: system, messages: messages, options: options) }
+        return AsyncThrowingStream { continuation in
             let gate = ResponseGate()
             let host = URL(string: base)?.host ?? base
             let task = Task {
@@ -136,6 +140,51 @@ struct LLMClient {
         }
     }
 
+    /// 端侧模型：把对话压成一段话（之前的对话写成文字，最多带最后一张图，看不了图时图都不带——要不要告诉用户由调用的地方管），
+    /// 语言要求用端侧的短写法，放不进上下文时在 OnDevice.request 里截短或报错。
+    /// fast、transcribing、responseTimeout 都用不上。用量照样记：iOS 27 记系统报的 token 数，否则记估的
+    private func onDeviceStream(system: String, messages: [LLMMessage], options: RequestOptions) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                var usage = LLMUsage()
+                var output = ""
+                let reported = OnDeviceUsage()
+                // 正常结束、写到一半出错或被停止都记下用量；模型一个字都没写（用不了、被拦下）的不记
+                defer {
+                    if reported.reported == nil && output.isEmpty { usage = LLMUsage() }
+                    if let real = reported.reported {
+                        usage.input = real.input
+                        usage.output = real.output
+                    } else {
+                        usage.output = OnDevice.estimateTokens(output)
+                    }
+                    UsageLog.record(provider: config.id, model: ProviderCatalog.onDeviceID, usage: usage)
+                }
+                do {
+                    let status = OnDevice.status
+                    guard status == .available else { throw LLMError(message: status.message) }
+                    let request = try await OnDevice.request(system: system, messages: Self.normalized(messages),
+                                                             structured: options.structured, seesImages: config.canSeeImages)
+                    try Task.checkCancellation()
+                    usage.input = request.inputTokens
+                    for try await delta in OnDevice.stream(system: request.instructions, prompt: request.prompt, image: request.image,
+                                                           structured: options.structured, usage: reported) {
+                        try Task.checkCancellation()
+                        output += delta
+                        continuation.yield(delta)
+                    }
+                    guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw LLMError(message: L("端侧模型没有返回内容，请再试一次。"))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     func complete(system: String, messages: [LLMMessage], options: RequestOptions = RequestOptions()) async throws -> String {
         var result = ""
         for try await chunk in stream(system: system, messages: messages, options: options) {
@@ -145,6 +194,8 @@ struct LLMClient {
     }
 
     func listModels() async throws -> [String] {
+        // 端侧模型只有一个，不用去网上问
+        if config.isOnDevice { return [ProviderCatalog.onDeviceID] }
         var request: URLRequest
         switch config.apiProtocol {
         case .openAI:
@@ -156,6 +207,8 @@ struct LLMClient {
         case .gemini:
             request = URLRequest(url: try url(base + "/models?pageSize=1000"))
             request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        case .onDevice:
+            throw Self.notNetwork
         }
         let host = request.url?.host ?? base
         let (data, response) = try await Self.withDeadline(Self.quickTimeout, host: host) { [request] in
@@ -178,6 +231,8 @@ struct LLMClient {
             ids = (json["models"] as? [[String: Any]] ?? [])
                 .filter { ($0["supportedGenerationMethods"] as? [String] ?? []).contains("generateContent") }
                 .compactMap { ($0["name"] as? String)?.replacingOccurrences(of: "models/", with: "") }
+        case .onDevice:
+            ids = []
         }
         return ids.sorted()
     }
@@ -189,7 +244,9 @@ struct LLMClient {
 
     /// 向服务商的接口地址发一个空的 HEAD 请求（不带 Key、不带内容），把 TLS 连接建好放进连接池。
     /// 写字时调用，之后点“检查”的请求直接复用这条连接，省掉连接和握手（离服务商远时能省半秒到一秒）
+    /// 端侧模型没有连接可建：改成让系统提前把模型载入内存（不联网）
     static func warmUp(_ config: ProviderConfig) {
+        if config.isOnDevice { OnDevice.prewarm(); return }
         var root = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while root.hasSuffix("/") { root.removeLast() }
         guard let url = URL(string: root), url.scheme == "https", let host = url.host else { return }
@@ -274,6 +331,8 @@ struct LLMClient {
             if m.contains("2.5-pro") {
                 return ["generationConfig": ["thinkingConfig": ["thinkingBudget": 128]]]
             }
+            return [:]
+        case .onDevice:
             return [:]
         }
     }
@@ -382,6 +441,9 @@ struct LLMClient {
                 ]
             }
             body = ["systemInstruction": ["parts": [["text": system]]], "contents": contents]
+
+        case .onDevice:
+            throw Self.notNetwork
         }
 
         if fast {
@@ -427,6 +489,8 @@ struct LLMClient {
             // 思考用的 token 按输出计费
             let out = (int(u["candidatesTokenCount"]) ?? 0) + (int(u["thoughtsTokenCount"]) ?? 0)
             if out > 0 { usage.output = out }
+        case .onDevice:
+            return
         }
     }
 
@@ -445,6 +509,8 @@ struct LLMClient {
             return blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
         case .gemini:
             return try parseChunk(json)
+        case .onDevice:
+            return nil
         }
     }
 
@@ -495,8 +561,15 @@ struct LLMClient {
             default: break
             }
             return text
+
+        case .onDevice:
+            return nil
         }
     }
+
+    /// 端侧模型不走网络请求：stream / listModels / warmUp 在最前面就分出去了，下面这些按接口格式分的地方走不到；
+    /// 万一走到，报错而不是崩
+    private static var notNetwork: LLMError { LLMError(message: L("Apple 端侧模型在本机运行，没有网络接口。")) }
 
     // MARK: - 工具
 

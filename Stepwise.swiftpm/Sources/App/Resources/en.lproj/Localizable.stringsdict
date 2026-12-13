@@ -615,7 +615,7 @@ Answer one correctly within %#@a@ in the Review List and it's removed automatica
 			<string>%lld notes</string>
 		</dict>
 	</dict>
-	<key>%lld 张便签</key>
+	<key>%lld 条对话</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
 		<string>%#@a@</string>
@@ -626,9 +626,9 @@ Answer one correctly within %#@a@ in the Review List and it's removed automatica
 			<key>NSStringFormatValueTypeKey</key>
 			<string>lld</string>
 			<key>one</key>
-			<string>%lld sticky note</string>
+			<string>%lld reply</string>
 			<key>other</key>
-			<string>%lld sticky notes</string>
+			<string>%lld replies</string>
 		</dict>
 	</dict>
 	<key>%lld 块白板</key>

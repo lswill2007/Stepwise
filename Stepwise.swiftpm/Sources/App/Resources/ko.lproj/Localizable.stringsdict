@@ -164,10 +164,10 @@
 		<key>NSStringLocalizedFormatKey</key>
 		<string>, 그리고 노트 %lld개가 모두 왼쪽 목록 맨 위에 있습니다.</string>
 	</dict>
-	<key>%lld 张便签</key>
+	<key>%lld 条对话</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
-		<string>메모지 %lld장</string>
+		<string>대화 %lld개</string>
 	</dict>
 	<key>%lld 块白板</key>
 	<dict>

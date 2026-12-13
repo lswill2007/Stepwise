@@ -92,7 +92,9 @@ extension AppStore {
         let fingerprint = Self.fingerprint(sections)
         // 上次没找到、或者看过关掉了，笔记也没变：不再发一遍一样的请求
         guard !sections.isEmpty, noteGuideChecked[qID] != fingerprint,
-              let client = try? makeClient(for: .check) else { return }
+              let client = try? makeClient(for: .check),
+              // 要把好几篇笔记的小节一起发过去挑（一万多字），端侧模型读不完：用端侧模型时不找
+              !client.config.isOnDevice else { return }
         let system = Tutor.relatedNoteSystem()
         let messages = [LLMMessage(role: .user, parts: [.text(Tutor.relatedNoteInstruction(question: q, sections: sections, wrong: wrong))])]
         noteGuideTasks[qID] = Task { [weak self] in
@@ -168,8 +170,12 @@ extension AppStore {
         }
         let newBlock = NoteBlock(kind: .text)
         insertBlock(newBlock, in: docID, after: guide.blockID)
-        let system = Tutor.noteAskSystem(doc: doc)
-        let messages = [LLMMessage(role: .user, parts: [.text(Tutor.detailNoteInstruction(topic: guide.summary, block: block.text))])]
+        // 端侧模型放不下整篇笔记：只带相关的那一块
+        let onDevice = client.config.isOnDevice
+        let system = onDevice ? TutorOnDevice.noteSystem(title: doc.title) : Tutor.noteAskSystem(doc: doc)
+        let instruction = onDevice ? TutorOnDevice.noteDetail(topic: guide.summary, block: block.text)
+            : Tutor.detailNoteInstruction(topic: guide.summary, block: block.text)
+        let messages = [LLMMessage(role: .user, parts: [.text(instruction)])]
         noteJobs[docID] = NoteJob(label: L("正在记录…"), afterBlock: newBlock.id)
         noteTasks[docID] = Task { [weak self] in
             var full = ""

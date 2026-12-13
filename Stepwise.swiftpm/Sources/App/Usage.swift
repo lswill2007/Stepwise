@@ -91,6 +91,8 @@ enum PriceSource: Equatable {
     case huggingFace
     /// 官网价格表里查不到：用 AIHubMix 的价格
     case aihubmix
+    /// Apple 端侧模型：在本机运行，不花钱
+    case onDevice
 
     var isOfficial: Bool { if case .official = self { return true } else { return false } }
 
@@ -100,6 +102,7 @@ enum PriceSource: Equatable {
         case .official(let maker): return String(format: L("%@ 官网价格"), maker)
         case .huggingFace: return L("Hugging Face 上各家的中间价（官网查不到）")
         case .aihubmix: return L("AIHubMix 价格（官网查不到）")
+        case .onDevice: return L("本机，免费")
         }
     }
 }
@@ -154,11 +157,15 @@ enum PriceBook {
 
     /// 不算自己填的：内置的 Claude 官网价格，或者价格表里查到的
     static func automatic(provider: String, model: String) -> (price: ModelPrice, source: PriceSource)? {
+        // 端侧模型不花钱：排在最前面，不去查价格表（查不到会联网更新价格表，端侧模型不该让 App 联网）
+        if provider == ProviderCatalog.onDeviceID { return (ModelPrice(input: 0, output: 0), .onDevice) }
         if let p = builtIn(provider: provider, model: model) { return (p, .official(maker: "Anthropic")) }
         return OnlinePrices.shared.lookup(provider: provider, model: model)
     }
 
     static func lookup(provider: String, model: String) -> (price: ModelPrice, source: PriceSource)? {
+        // 端侧模型免费，自己填的价格也不算
+        if provider == ProviderCatalog.onDeviceID { return automatic(provider: provider, model: model) }
         if let p = custom(provider: provider, model: model) { return (p, .custom) }
         return automatic(provider: provider, model: model)
     }

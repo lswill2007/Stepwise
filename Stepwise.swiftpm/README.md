@@ -15,7 +15,7 @@
 1. 安装 Xcode（App Store）。
 2. 用 Xcode 打开 `Stepwise.swiftpm` 文件夹，选 iPad 模拟器或连接的 iPad，点运行。
 
-首次打开会进入设置：选一个服务商，粘贴 API Key，选好模型，点“设为当前使用”。申请 API Key、选模型的详细教程见仓库根目录的 README.md。
+首次打开会进入设置：选一个服务商，粘贴 API Key，选好模型，点“设为当前使用”。支持 Apple Intelligence 的 iPad 也可以选第一项“Apple 端侧模型”：在本机运行，不用 Key、不联网，但导入题目、生成笔记、出新题仍需要云端模型，看手写需要 iPadOS 27 和用 Xcode 27 编译（Swift Playgrounds 编译的版本只能看文字）。申请 API Key、选模型的详细教程见仓库根目录的 README.md。
 
 ## 功能
 
