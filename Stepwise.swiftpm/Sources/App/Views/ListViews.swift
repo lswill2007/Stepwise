@@ -64,7 +64,8 @@ struct SidebarView: View {
                 if !isEmpty {
                     Section {
                         allRow(selected: !store.hasOpenItem && browsing == nil)
-                        if !store.questionSets.isEmpty { mistakeBookRow }
+                        // 还没有题集（只有白板、笔记）时也显示：收藏里可以拍照收集错题，不能没有入口
+                        mistakeBookRow
                     }
                 }
                 Section {
@@ -820,6 +821,11 @@ struct MistakeBookView: View {
 
         // 自己管选中：系统的选中会把那一行的字变白
         List {
+            // 最上面：拍照收集错题（识别时换成进度，没识别成功时可以重试）
+            if !entries.isEmpty || store.photoCollectStartedAt != nil || store.photoCollectFailed != nil {
+                PhotoCollectRow(showsButton: !entries.isEmpty)
+                    .paneRows()
+            }
             ForEach(setOrder, id: \.self) { setID in
                 Section {
                     ForEach(groups[setID] ?? [], id: \.question.id) { entry in
@@ -857,7 +863,10 @@ struct MistakeBookView: View {
                 ContentUnavailableView {
                     Label("还没有收藏的题目", systemImage: "star")
                 } description: {
-                    Text("做题时点题目右上角的“收藏”，把想留着再看的题收进来。\n收藏的题会一直留着，直到你取消收藏。")
+                    Text("做题时点题目右上角的“收藏”，把想留着再看的题收进来；纸上的错题可以拍下来，AI 识别后直接收进来。\n收藏的题会一直留着，直到你取消收藏。")
+                } actions: {
+                    PhotoCollectMenu { Label("拍照收集错题", systemImage: "camera.viewfinder") }
+                        .buttonStyle(.borderedProminent)
                 }
             }
         }

@@ -509,6 +509,8 @@ struct RootView: View {
         .sheet(isPresented: $showImport) {
             ImportView()
         }
+        // 收藏里“拍照收集错题”的扫描和相册
+        .modifier(PhotoCollectHost())
         .sheet(isPresented: $showNoteImport) {
             NoteImportView()
         }
@@ -542,11 +544,17 @@ struct RootView: View {
             // 同意后如果还没有填写任何 Key，接着引导去设置（端侧模型能用就改用它，不用去设置）
             guard builtFor == UILanguage.code else { return }
             // 第一次遇到“没有可用的模型”：不去设置，加入示例题（演示）并打开。演示什么都不发送，没同意说明也能看
+            var setup = false
             if store.aiConsent == true {
-                if store.needsProviderSetup(), !store.addDemoSetOnce(), store.set(Demo.setID) == nil { showSettings = true }
+                setup = store.needsProviderSetup()
+                if setup, !store.addDemoSetOnce(), store.set(Demo.setID) == nil { showSettings = true }
             } else {
                 _ = store.addDemoSetOnce()
             }
+            // 在收藏里点“拍照收集错题”时弹的说明：同意了就接着打开相机 / 相册。放在上面那段之后：
+            // needsProviderSetup 可能刚把“当前使用”换成端侧模型，那样要在拍照前就说“需要云端模型”，不能拍完才说；
+            // 要去设置 / 打开示例题时不接着做（两个界面会抢）
+            store.resumePhotoCollectAfterConsent(proceed: !setup)
         }) {
             ConsentView()
         }

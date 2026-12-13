@@ -836,7 +836,15 @@
 "已收藏" = "Favorited";
 "取消收藏" = "Remove from Favorites";
 "还没有收藏的题目" = "No favorite questions yet";
-"做题时点题目右上角的“收藏”，把想留着再看的题收进来。\n收藏的题会一直留着，直到你取消收藏。" = "While working on a question, tap “Favorite” at its top right to keep it here.\nFavorites stay until you remove them.";
+"做题时点题目右上角的“收藏”，把想留着再看的题收进来；纸上的错题可以拍下来，AI 识别后直接收进来。\n收藏的题会一直留着，直到你取消收藏。" = "While working on a question, tap “Favorite” at its top right to keep it here. You can also take a photo of a question you got wrong on paper; AI reads it and adds it here.\nFavorites stay until you remove them.";
+"拍照收集错题" = "Add Mistakes from Photo";
+"拍照" = "Take Photo";
+"拍照收集的错题" = "Mistakes from Photos";
+"%lld 张照片没有识别成功" = "Photos not recognized: %lld";
+"重试" = "Try Again";
+"不要了" = "Discard";
+"拍照收集错题要用 AI 识别照片里的题目，现在没有可用的模型。请先在设置里选一个模型。" = "Adding mistakes from a photo uses AI to read the questions in the photo, and no model is available right now. Choose a model in Settings first.";
+"没有从照片里识别出题目。可以把题目拍清楚、拍完整一些，或者换一个能力更强的模型再试。" = "No questions were found in the photo. Try a clearer photo that shows the whole question, or use a more capable model.";
 "可以重新练一遍，之前的作答会收起来留着" = "You can practice it again; your earlier attempt is kept, folded away";
 "展开" = "Expand";
 "最外层还没有东西" = "Nothing at the top level yet";

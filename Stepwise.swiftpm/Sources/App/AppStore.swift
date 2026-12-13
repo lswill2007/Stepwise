@@ -93,6 +93,19 @@ final class AppStore: ObservableObject {
     /// 正在识别拍照导入的题目（白板 id → 开始的时间）；每块白板同时只导入一次
     @Published var boardImports: [UUID: Date] = [:]
     var boardImportTasks: [UUID: Task<Void, Never>] = [:]
+    /// 收藏里“拍照收集错题”正在识别：从什么时候开始的（没在识别就是 nil）。进度单独放在 photoCollectProgress 里，
+    /// 免得每报一次进度整个 App 都跟着重算
+    @Published var photoCollectStartedAt: Date?
+    let photoCollectProgress = PhotoCollectProgress()
+    var photoCollectTask: Task<Void, Never>?
+    /// 这一次识别的记号：停止后马上又开始时，上一次的收尾不会把新的这次清掉
+    var photoCollectRun: UUID?
+    /// 点了“拍照”或“从相册选择”：最外层（RootView）看到就打开扫描 / 相册
+    @Published var photoCollectSource: PhotoCollectSource?
+    /// 点的时候还没同意数据发送说明：同意以后接着打开
+    var photoCollectAfterConsent: PhotoCollectSource?
+    /// 上一次没识别成功的照片：留着可以重试，不用再拍一遍（只在内存里，退出就没了）
+    @Published var photoCollectFailed: [Data]?
     private var boardsSaveTask: Task<Void, Never>?
     /// 正在生成或回答的笔记（每篇笔记同时只有一个）
     @Published var noteJobs: [UUID: NoteJob] = [:]
@@ -590,7 +603,7 @@ final class AppStore: ObservableObject {
     // MARK: - 储存位置
 
     /// AI 正在回复、生成笔记或在后台求解（这时不能换储存位置）
-    var hasBackgroundWork: Bool { !pending.isEmpty || !noteJobs.isEmpty || !presolving.isEmpty || !boardJobs.isEmpty || !boardImports.isEmpty }
+    var hasBackgroundWork: Bool { !pending.isEmpty || !noteJobs.isEmpty || !presolving.isEmpty || !boardJobs.isEmpty || !boardImports.isEmpty || photoCollectStartedAt != nil }
 
     enum LocationChange {
         /// 目标是空的：把当前数据复制过去
@@ -1798,7 +1811,7 @@ final class AppStore: ObservableObject {
             }
         }
         guard !questions.isEmpty else {
-            throw firstError ?? LLMError(message: L("没有识别出题目。可以调整拆分要求，或换一个能力更强的模型再试。"))
+            throw firstError ?? NoQuestionsFound()
         }
         if !failedParts.isEmpty {
             errorMessage = String(localized: "共 \(chunks.count) 部分，其中第 \(failedParts.map(String.init).joined(separator: L("、"))) 部分没有识别成功，可能漏了题目。可以检查一下题目列表，必要时重新导入。")
@@ -1955,6 +1968,11 @@ final class SplitTracker {
         return Set(regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
             .map { Tutor.labelKey(ns.substring(with: $0.range(at: 1))) })
     }
+}
+
+/// 请求都成功了，但一道题也没拆出来。单独一种错误：拍照收集错题没有“拆分要求”可调，要换一句说明
+struct NoQuestionsFound: LocalizedError {
+    var errorDescription: String? { L("没有识别出题目。可以调整拆分要求，或换一个能力更强的模型再试。") }
 }
 
 /// 需要先同意数据发送说明（会弹出说明页，不显示错误提示）

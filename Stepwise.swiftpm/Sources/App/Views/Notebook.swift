@@ -315,9 +315,23 @@ struct NotebookView: View {
             }
         }
         .overlay {
-            // 说明文字在左边的收藏列表里，这里只留标题
+            // 说明文字在左边的收藏列表里，这里只留标题和“拍照收集错题”（屏幕窄时列表收着，只看得到这一页）
             if items.isEmpty && setID == nil {
-                ContentUnavailableView("还没有收藏的题目", systemImage: "star")
+                ContentUnavailableView {
+                    Label("还没有收藏的题目", systemImage: "star")
+                } actions: {
+                    PhotoCollectMenu { Label("拍照收集错题", systemImage: "camera.viewfinder") }
+                        .buttonStyle(.bordered)
+                        // 这里没有说明文字，按钮会紧贴在标题下面，隔开一点
+                        .padding(.top, 10)
+                }
+            }
+        }
+        // 拍照收集的错题正在识别：中间栏里有进度条，这里（中间栏可能收着）顶上也说一声，可以停
+        .overlay(alignment: .top) {
+            if setID == nil, let started = store.photoCollectStartedAt {
+                GeneratingBadge(label: L("正在识别题目…"), startedAt: started) { store.stopPhotoCollect() }
+                    .padding(.top, 12)
             }
         }
         .navigationTitle(setID.flatMap { store.set($0)?.title } ?? L("收藏"))
@@ -327,6 +341,10 @@ struct NotebookView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 TopBarClock()
+                // 收藏：拍照收集错题。中间栏收着（屏幕窄、全屏）时也点得到
+                if setID == nil {
+                    PhotoCollectMenu { Label("拍照收集错题", systemImage: "camera.viewfinder") }
+                }
                 Button {
                     store.setFullScreen(!store.isFullScreen)
                 } label: {
