@@ -31,6 +31,10 @@ final class InkSelection {
     private(set) var bounds: CGRect
     private let overlay = InkSelectionOverlay()
     private var dropped = false
+    /// 选中的笔迹已经从画布上拿掉、换成浮层里的图（见 pickUp）
+    private var pickedUp = false
+    /// 换下来的上一个选框留着的图：这一份拿起来（那几笔回到画布上）以后再拿掉
+    private var heldGhosts: [InkSelectionOverlay] = []
     /// 最近一次放下选框的时间：点空白处放下选框的那一下，不再弹“粘贴”
     static var lastDropAt: CFTimeInterval = 0
 
@@ -41,8 +45,11 @@ final class InkSelection {
         path.addLines(between: polygon)
         path.closeSubpath()
         let box = path.boundingBox
-        return drawing.strokes.indices.filter { i in
-            let stroke = drawing.strokes[i]
+        // 笔画只取一次：PKDrawing.strokes 每取一次都把整份笔迹的笔画复制一遍，按下标一笔一笔取，
+        // 白板上几千笔时光是挑出框里的笔画就要一秒多（选框迟迟不出来）
+        let strokes = drawing.strokes
+        return strokes.indices.filter { i in
+            let stroke = strokes[i]
             guard stroke.renderBounds.intersects(box) else { return false }
             let points = stroke.path.interpolatedPoints(by: .distance(6)).map { $0.location.applying(stroke.transform) }
             guard !points.isEmpty else { return false }
@@ -79,44 +86,95 @@ final class InkSelection {
         return drawing
     }
 
-    /// 把选中的笔迹拿起来：画布上去掉，浮层里放上
-    func install() {
+    /// 摆出选框。waitForCanvas：抬笔就选的，PencilKit 还没把圈的这一笔放进笔迹，这时换画布上的笔迹会出错，
+    /// 画布上拿掉这几笔等它放进去以后再做（whenIdle）；在那之前画布上还画着这几笔，图先不显示
+    func install(waitForCanvas: Bool = false) {
         guard let pad, let model, let window = pad.window else { return }
         pad.lasso = self
         model.tools.selection = self
-        pad.setForLasso(base)
         overlay.selection = self
         overlay.belowOnly = model.onLassoSelection != nil
         overlay.colors = Self.colorChoices(model.tools)
+        overlay.showsInk = false
         overlay.attach(to: window)
         overlay.refresh()
-        model.onLassoSelection?((strokes, bounds))
+        // 别处（白板上方“检查”那一条）稍后再告诉：SwiftUI 第一次排那一条要几十毫秒，先让选框画到屏幕上
+        // （main.async 会在这一帧提交之前就跑，所以隔一小会儿）。那时已经放下、换了别的选框就不说了
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            guard let self, !self.dropped, let model = self.model, self.pad?.lasso === self else { return }
+            model.onLassoSelection?((self.strokes, self.bounds))
+        }
+        if waitForCanvas {
+            pad.whenIdle { [weak self] in self?.pickUp() }
+        } else {
+            pickUp()
+        }
+    }
+
+    /// 拿起来：画布上去掉选中的几笔，浮层里的图显示出来。挪、改之前一定先拿起来
+    func pickUp() {
+        guard !pickedUp, !dropped, let pad, pad.lasso === self else { return }
+        pickedUp = true
+        pad.setForLasso(base)
+        overlay.showsInk = true
+        releaseGhosts()
+    }
+
+    /// PencilKit 后来又把圈的那一笔放进了画布：画布照选框该有的样子摆
+    func settleCanvas() {
+        guard !dropped, let pad, pad.lasso === self else { return }
+        if pickedUp { pad.setForLasso(base) } else { pickUp() }
+    }
+
+    /// 上一个选框留着的图交给这一份：拿起来以后再拿掉
+    func hold(_ ghosts: [InkSelectionOverlay]) {
+        heldGhosts += ghosts
+        if pickedUp || dropped { releaseGhosts() }
+    }
+
+    private func releaseGhosts() {
+        heldGhosts.forEach { $0.releaseGhost() }
+        heldGhosts = []
     }
 
     /// 放下：笔迹回到画布上，浮层拿掉。
     /// restore：画布换回完整的笔迹（接下来别处马上会自己换的不用）；
     /// ghost：浮层里的图多留一小会儿，等画布把这几笔画出来再拿掉，中间不会空一下
-    func drop(restore: Bool = true, ghost: Bool = true) {
+    /// holdGhost：图留到画布把这几笔放回去（换成新选的时，新的拿起来）以后
+    func drop(restore: Bool = true, ghost: Bool = true, holdGhost: Bool = false) {
         guard !dropped else { return }
         dropped = true
         Self.lastDropAt = CACurrentMediaTime()
+        var ghosts = heldGhosts
+        heldGhosts = []
+        if holdGhost, ghost { ghosts.append(overlay) }
         if let pad, pad.lasso === self {
             pad.lasso = nil
             if restore {
+                let waiting = ghosts
+                ghosts = []
                 pad.whenIdle { [weak pad, weak model] in
-                    guard let pad, let model, pad.lasso == nil else { return }
-                    pad.setForLasso(model.drawing)
+                    guard let pad, let model else { waiting.forEach { $0.releaseGhost() }; return }
+                    if let next = pad.lasso {
+                        // 已经换成新选的了：它拿起来时这几笔回到画布上
+                        next.hold(waiting)
+                    } else {
+                        pad.setForLasso(model.drawing)
+                        waiting.forEach { $0.releaseGhost() }
+                    }
                 }
             }
         }
+        ghosts.forEach { $0.releaseGhost() }
         model?.onLassoSelection?(nil)
-        overlay.dismiss(ghost: ghost)
+        overlay.dismiss(ghost: ghost, hold: holdGhost)
     }
 
     // MARK: 改选中的笔迹
 
     /// 选中的笔画按 t 变（纸的坐标）：挪、放大缩小、旋转
     func apply(_ t: CGAffineTransform) {
+        pickUp()
         var moved = PKDrawing(strokes: strokes).transformed(using: t).strokes
         guard moved.count == strokes.count else { overlay.refresh(); return }
         // 不挪到纸外面去（画布画不出来，就找不回来了）
@@ -131,6 +189,7 @@ final class InkSelection {
     }
 
     func recolor(_ hex: String) {
+        pickUp()
         let color = UIColor(hex: hex)
         strokes = strokes.map { stroke in
             var changed = stroke
@@ -143,6 +202,7 @@ final class InkSelection {
 
     /// 复制一份放在右下一点，选中的换成新的这一份
     func duplicate() {
+        pickUp()
         guard let pad, let model, let coordinator else { return }
         var copies = PKDrawing(strokes: strokes).transformed(using: CGAffineTransform(translationX: 24, y: 24)).strokes
         let shift = Self.shift(Self.union(copies), into: pad.paperArea)
@@ -152,7 +212,7 @@ final class InkSelection {
         let old = model.drawing
         var new = old
         new.strokes.append(contentsOf: copies)
-        coordinator.lassoChanged(pad, from: old, to: new)
+        coordinator.lassoChanged(pad, from: old, to: new, changed: Self.union(copies))
         // 原来的那几笔回到画布上：画布画出来之前，图先留着
         overlay.leaveGhost()
         indices = Array(old.strokes.count..<new.strokes.count)
@@ -173,19 +233,23 @@ final class InkSelection {
     }
 
     func delete() {
+        pickUp()
         guard let pad, let model, let coordinator else { return }
         let old = model.drawing
         // 画布上本来就没有这几笔：不用换，放下选框就行
-        coordinator.lassoChanged(pad, from: old, to: base)
+        coordinator.lassoChanged(pad, from: old, to: base, changed: bounds)
         drop(restore: false, ghost: false)
     }
 
     private func commit() {
         guard let pad, let model, let coordinator else { return }
         let old = model.drawing
+        // 在一份笔画数组上改完再放回去（每改一笔都读写 new.strokes 的话，每次都复制整份笔迹）
+        var changed = old.strokes
+        for (k, i) in indices.enumerated() where changed.indices.contains(i) { changed[i] = strokes[k] }
         var new = old
-        for (k, i) in indices.enumerated() where new.strokes.indices.contains(i) { new.strokes[i] = strokes[k] }
-        coordinator.lassoChanged(pad, from: old, to: new)
+        new.strokes = changed
+        coordinator.lassoChanged(pad, from: old, to: new, changed: Self.union(strokes))
         bounds = Self.union(strokes)
         overlay.refresh()
         model.onLassoSelection?((strokes, bounds))
@@ -378,6 +442,20 @@ final class InkSelectionOverlay: UIView, UIGestureRecognizerDelegate {
     private let actionRow = UIStackView()
     private let colorRow = UIStackView()
 
+    /// 第一次框选时建操作条（系统图标、按钮样式、毛玻璃第一次用）要一百多毫秒，选框跟着晚出来：
+    /// 选上套索工具时先在空闲时建一份扔掉，真框选时就快了。每次启动只做一次
+    private static var warmed = false
+
+    static func prewarm() {
+        guard !warmed else { return }
+        warmed = true
+        DispatchQueue.main.async {
+            let overlay = InkSelectionOverlay()
+            overlay.colors = InkTools.penColors
+            overlay.buildBar()
+        }
+    }
+
     private func buildBar() {
         // 第一排：操作；点“颜色”换成一排色块（不用系统菜单：浮层直接放在窗口上，菜单弹不出来）
         actionRow.axis = .horizontal
@@ -497,7 +575,11 @@ final class InkSelectionOverlay: UIView, UIGestureRecognizerDelegate {
         follow()
     }
 
-    func dismiss(ghost: Bool) {
+    /// 选中笔迹的图显示不显示（画布上还画着这几笔时先藏着，不叠成两层）
+    var showsInk = true { didSet { imageView.isHidden = !showsInk } }
+
+    /// hold：留着的图等 releaseGhost 再拿掉（最多两秒）
+    func dismiss(ghost: Bool, hold: Bool = false) {
         link?.invalidate()
         link = nil
         if let outsideTap { outsideTap.view?.removeGestureRecognizer(outsideTap) }
@@ -510,6 +592,11 @@ final class InkSelectionOverlay: UIView, UIGestureRecognizerDelegate {
         bar.isHidden = true
         rotator.isHidden = true
         handles.forEach { $0.isHidden = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hold ? 2 : 0.3)) { [weak self] in self?.removeFromSuperview() }
+    }
+
+    /// 画布刚把这几笔放回去：等它画出来再拿掉留着的图
+    func releaseGhost() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.removeFromSuperview() }
     }
 
@@ -639,6 +726,7 @@ final class InkSelectionOverlay: UIView, UIGestureRecognizerDelegate {
 
     @objc private func moved(_ gesture: UIPanGestureRecognizer) {
         guard let selection, onScreen > 0 else { return }
+        if gesture.state == .began { selection.pickUp() }
         switch gesture.state {
         case .began, .changed:
             let t = gesture.translation(in: self)
@@ -657,6 +745,7 @@ final class InkSelectionOverlay: UIView, UIGestureRecognizerDelegate {
 
     @objc private func scaled(_ gesture: UIPanGestureRecognizer) {
         guard let selection, let handle = gesture.view, let corner = handles.firstIndex(of: handle) else { return }
+        if gesture.state == .began { selection.pickUp() }
         let anchor = Self.corners(baseRect)[(corner + 2) % 4]
         let p = gesture.location(in: self)
         switch gesture.state {
@@ -684,6 +773,7 @@ final class InkSelectionOverlay: UIView, UIGestureRecognizerDelegate {
 
     @objc private func rotated(_ gesture: UIPanGestureRecognizer) {
         guard let selection else { return }
+        if gesture.state == .began { selection.pickUp() }
         let center = CGPoint(x: baseRect.midX, y: baseRect.midY)
         let p = gesture.location(in: self)
         switch gesture.state {

@@ -125,9 +125,19 @@ struct BoardSelection: Equatable {
     static func == (a: BoardSelection, b: BoardSelection) -> Bool { a.id == b.id }
 }
 
+/// 框选出来的那一块，单独一个对象，只有画布上面那一层（BoardOverlay）看着它。
+/// 放在 BoardState 上时每框选、挪一次，整个白板页面连对话栏都要重画：对话栏里公式多的时候要几百毫秒，选框出来以后还卡一下
+final class BoardPicked: ObservableObject {
+    @Published var current: BoardSelection?
+}
+
 /// 一块白板的画布状态：框选、滚动位置、画布有多大、题目块和对话栏
 final class BoardState: ObservableObject {
-    @Published var selection: BoardSelection?
+    let picked = BoardPicked()
+    var selection: BoardSelection? {
+        get { picked.current }
+        set { picked.current = newValue }
+    }
     let viewport = BoardViewport()
     weak var canvas: PadCanvasView?
     weak var pattern: BoardPatternView?
@@ -203,8 +213,8 @@ final class BoardState: ObservableObject {
     func updateContentSize() {
         guard let canvas, let model else { return }
         let zoom = max(canvas.zoomScale, 0.01)
-        let drawing = model.drawing
-        let bottom = drawing.strokes.isEmpty ? 0 : drawing.bounds.maxY
+        // 不用 drawing.bounds：套索挪过几笔以后它要把整份笔迹重新量一遍
+        let bottom = model.inkBottom
         let needed = max(2400, bottom + 1200, contentBottom + 1200, visibleSize.height / zoom, restoredBottom)
         let height = (needed / Self.growStep).rounded(.up) * Self.growStep
         let size = CGSize(width: Whiteboard.canvasWidth * zoom, height: height * zoom)
@@ -948,7 +958,7 @@ struct WhiteboardView: View {
         ZStack(alignment: .topLeading) {
             BoardCanvas(model: model, tools: ink.tools, state: state, paper: board.paper,
                         onEdgePull: store.sidebarHidden ? { store.setFullScreen(false) } : nil)
-            BoardOverlay(boardID: boardID, board: board, state: state, viewport: state.viewport,
+            BoardOverlay(boardID: boardID, board: board, state: state, viewport: state.viewport, picked: state.picked,
                          showsMarks: board.notes.isEmpty ? false : !board.notesHidden)
         }
         .overlay(alignment: .trailing) {
@@ -1087,6 +1097,8 @@ private struct BoardOverlay: View {
     let board: Whiteboard
     @ObservedObject var state: BoardState
     @ObservedObject var viewport: BoardViewport
+    /// 框选出来的那一块（见 BoardPicked）
+    @ObservedObject var picked: BoardPicked
     /// 对话栏开着：标出选中的那一条
     let showsMarks: Bool
     /// 框选后操作条的大小：放的时候不超出看得见的白板
@@ -1103,7 +1115,7 @@ private struct BoardOverlay: View {
                 marks
                 pulseHighlight
             }
-            if let selection = state.selection {
+            if let selection = picked.current {
                 let rect = viewport.screen(selection.bounds).insetBy(dx: -8, dy: -8)
                 if selection.showsFrame {
                     RoundedRectangle(cornerRadius: 8)
