@@ -781,7 +781,7 @@ struct ProviderEditView: View {
         .alert(String(localized: "要改用 \(config?.name ?? "") 吗？"), isPresented: $askSwitch) {
             Button(L("设为当前使用")) {
                 persist()
-                store.activeProviderID = providerID
+                store.makeActive(providerID)
                 dismiss()
             }
             Button(L("不切换"), role: .cancel) { dismiss() }
@@ -855,7 +855,7 @@ struct ProviderEditView: View {
         Section {
             Button {
                 persist()
-                store.activeProviderID = providerID
+                store.makeActive(providerID)
             } label: {
                 Label(store.activeProviderID == providerID ? L("正在使用") : L("设为当前使用"), systemImage: "checkmark.circle")
             }
@@ -954,7 +954,7 @@ struct ProviderEditView: View {
         Section {
             Button {
                 persist()
-                store.activeProviderID = providerID
+                store.makeActive(providerID)
             } label: {
                 Label(store.activeProviderID == providerID ? L("正在使用") : L("设为当前使用"), systemImage: "checkmark.circle")
             }

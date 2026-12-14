@@ -912,7 +912,19 @@ final class AppStore: ObservableObject {
     func select(provider id: String, model: String) {
         guard let i = providers.firstIndex(where: { $0.id == id }) else { return }
         providers[i].model = model
+        makeActive(id)
+    }
+
+    /// 把“当前使用”换成这个服务商（右上角菜单、设置里的“设为当前使用”都走这里）。
+    /// 换成 Apple 端侧模型时，“检查与提示”单独选的云端模型一起改成跟随当前模型：选端侧模型就是想让作答留在本机
+    /// （同意说明里也这样写），不能换完了检查时手写还发到云端。套用过模型组合的人检查模型都是单独选的，最容易碰上。
+    /// 只在人点了切换时改；启动、读设置文件时设 activeProviderID 不走这里
+    func makeActive(_ id: String) {
         activeProviderID = id
+        let isOnDevice = { (pid: String) in self.providers.first { $0.id == pid }?.isOnDevice == true }
+        if isOnDevice(id), let grading = gradingProviderID, !isOnDevice(grading) {
+            gradingProviderID = nil
+        }
     }
 
     // MARK: - 模型组合
