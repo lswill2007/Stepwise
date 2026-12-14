@@ -1073,6 +1073,12 @@ final class AppStore: ObservableObject {
         guard status == .available else { return LLMError(message: status.message) }
         return LLMError(message: L("端侧模型在这台设备上不能看手写。可以打字作答，或者换成云端模型。"))
     }
+    /// 同上，用在白板、笔记的手写块：那里没有打字作答，不能叫人“打字作答”
+    static var cannotSeeInk: LLMError {
+        let status = OnDevice.status
+        guard status == .available else { return LLMError(message: status.message) }
+        return LLMError(message: L("端侧模型在这台设备上不能看手写，读不到圈出来的笔迹。要检查或提问手写的内容，请换成云端模型。"))
+    }
 
     // MARK: - 题库访问
 
@@ -1297,8 +1303,9 @@ final class AppStore: ObservableObject {
             compact: { sees in TutorOnDevice.check(typed: answer, handwriting: handwriting != nil && sees, empty: empty,
                                                    unseenHandwriting: handwriting != nil && !sees) }) { [weak self] full in
             let verdict = Tutor.parseVerdict(full)
-            // 没有按格式给出判定时按“未通过”处理，反馈原样显示
-            let correct = verdict.correct ?? false
+            // 没有按格式给出判定时按“未通过”处理，反馈原样显示。
+            // 还没动笔就不可能“全对”：模型（尤其是端侧的小模型）偶尔判 correct，不能让空白的题算通过
+            let correct = (verdict.correct ?? false) && !empty
             // 还没动笔时不会是“错了”
             let onTrack = !correct && (verdict.unfinished || empty)
             let (feedback, marks) = Tutor.extractMarks(verdict.feedback)
@@ -1515,7 +1522,7 @@ final class AppStore: ObservableObject {
             : Tutor.tutorSystem(for: q, origin: q.originNote ?? legacyOrigin(of: q, in: setID),
                                 siblings: stemSiblings(setID, qID))
         func makeHistory(_ q: Question, _ current: ChatMessage) -> [LLMMessage] {
-            var history = Self.context(for: q, current: current, purpose: purpose, compact: onDevice)
+            var history = Self.context(for: q, current: current, purpose: purpose, compact: onDevice, seesImages: seesImages)
             // 之前的回复也在上下文里，模型容易照着它们的开头和用字写（“同学你好！”、繁体题用简体回答），在这次的请求最后再提醒一次
             // （端侧模型不带之前的回复，语言要求在说明的最前面，不用再提醒）
             if !history.isEmpty, !onDevice {
@@ -1623,13 +1630,16 @@ final class AppStore: ObservableObject {
     /// - 继续对话：摘要 + 完整答案 + 最近几轮对话
     /// compact：给 Apple 端侧模型的精简版（上下文只有几千 token）——作答记录只留最近两条、每条 120 字，
     /// 对话只带最近一轮，完整答案截到 800 字；它一次只看一张图，所以这次带了手写图片就不带题目的图，手写也整张发、不切段
-    static func context(for q: Question, current: ChatMessage, purpose: RequestPurpose, compact: Bool = false) -> [LLMMessage] {
+    /// seesImages：端侧模型能不能看图。看不了时题目的图和“以上是题目中的图”那句都不带（图反正发不过去，那句话会和“你看不到图”打架）
+    static func context(for q: Question, current: ChatMessage, purpose: RequestPurpose, compact: Bool = false,
+                        seesImages: Bool = true) -> [LLMMessage] {
         let earlier = q.messages.filter { $0.id != current.id }
         let summary = compact ? TutorOnDevice.progressSummary(earlier) : Tutor.progressSummary(earlier)
         func images(_ m: ChatMessage) -> [LLMContent] { m.imageIDs.compactMap(ImageStore.load).map(LLMContent.image) }
 
         var result: [LLMMessage] = []
-        let questionImages = compact && !current.imageIDs.isEmpty ? [] : q.imageIDs.compactMap(ImageStore.load).map(LLMContent.image)
+        let questionImages = compact && (!current.imageIDs.isEmpty || !seesImages)
+            ? [] : q.imageIDs.compactMap(ImageStore.load).map(LLMContent.image)
         if !questionImages.isEmpty {
             result.append(LLMMessage(role: .user, parts: questionImages + [.text(Tutor.figureNote(for: q))]))
         }

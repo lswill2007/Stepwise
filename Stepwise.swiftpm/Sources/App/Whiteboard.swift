@@ -300,11 +300,18 @@ extension AppStore {
             if !(error is ConsentRequired) { errorMessage = error.localizedDescription }
             return
         }
-        // Apple 端侧模型：看不了图就没法读手写（不去找云端的识图模型）
+        // Apple 端侧模型：看不了图就没法读手写（不去找云端的识图模型）。
+        // 接着问之前的一处不一样：问的是那条回复，带上这一处之前的几条对话就答得了，不带手写图片照样问
+        // （以前这里一律拒绝：在题目下面写了字再点“没看懂”，就会被拦下）
         let onDevice = client.config.isOnDevice
+        var ask = ask
         if onDevice && ask.image != nil && !client.config.canSeeImages {
-            errorMessage = Self.cannotSeeHandwriting.localizedDescription
-            return
+            if ask.kind == .followUp && question != nil {
+                ask.image = nil
+            } else {
+                errorMessage = Self.cannotSeeInk.localizedDescription
+                return
+            }
         }
         let topic = ask.questionID.flatMap { id in board.boardQuestions.first { $0.id == id } }
         let earlier = board.notes
@@ -325,9 +332,10 @@ extension AppStore {
         // 端侧模型用短的提示词（TutorOnDevice）；检查按固定结构回答，行号只认圈住的这几行
         let lineCount = ask.lines.count
         let hasImage = ask.image != nil
-        // 题目原文是繁体字：回答也用繁体
+        // 题目原文是繁体字：回答也用繁体。只在用中文回答时加：选了英文、韩语回答时，这句中文要求会和“用英文 / 韩语回答”打架
+        // （做题页也是只在中文提示词里加）
         let system = (onDevice ? TutorOnDevice.boardSystem : Tutor.boardSystem())
-            + Tutor.traditionalRule(for: topic?.displayText ?? "")
+            + (AILanguage.isEnglish ? "" : Tutor.traditionalRule(for: topic?.displayText ?? ""))
         let instruction: String
         // 接着问之前圈过的一处：对话栏下面的常用问题是针对回复的那一套（没看懂、讲详细点…）
         let followsPlace = ask.kind == .followUp && ask.about != nil

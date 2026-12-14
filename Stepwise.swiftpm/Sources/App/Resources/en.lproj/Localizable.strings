@@ -971,6 +971,7 @@
 "端侧模型没有返回内容，请再试一次。" = "The on-device model returned nothing. Please try again.";
 "Apple 端侧模型在本机运行，没有网络接口。" = "The Apple on-device model runs on this device and has no network endpoint.";
 "端侧模型在这台设备上不能看手写。可以打字作答，或者换成云端模型。" = "The on-device model can't read handwriting on this device. Type your answer, or switch to a cloud model.";
+"端侧模型在这台设备上不能看手写，读不到圈出来的笔迹。要检查或提问手写的内容，请换成云端模型。" = "The on-device model can't read handwriting on this device, so it can't see what you circled. To check or ask about handwriting, switch to a cloud model.";
 "本机" = "On-device";
 "状态" = "Status";
 "用 Apple 端侧模型时不会发送" = "Nothing is sent with the Apple on-device model";

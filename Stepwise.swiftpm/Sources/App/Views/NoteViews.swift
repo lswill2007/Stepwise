@@ -161,7 +161,8 @@ struct NoteImportView: View {
                             Spacer()
                         }
                     }
-                    .disabled(currentMaterial == nil || readingID != nil)
+                    // 端侧模型生成不了笔记：下面已经说明，按钮也不让点（点了报错会连这一页一起关掉，选好的资料就没了）
+                    .disabled(currentMaterial == nil || readingID != nil || (store.noteProvider ?? store.activeProvider)?.isOnDevice == true)
                 } footer: {
                     if let p = store.noteProvider ?? store.activeProvider, p.isOnDevice {
                         // 生成笔记端侧模型做不了：开始之前就说清楚

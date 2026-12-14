@@ -149,7 +149,9 @@ struct ImportView: View {
                                 Spacer()
                             }
                         }
-                        .disabled(currentMaterial == nil || readingID != nil)
+                        // 端侧模型拆不了题：下面已经说明，按钮也不让点。点了会报错，错误提示从 App 最上层弹出时会把这一页一起关掉，
+                        // 选好的文件、贴好的文字就没了
+                        .disabled(currentMaterial == nil || readingID != nil || store.activeProvider?.isOnDevice == true)
                     }
                 } footer: {
                     if store.activeProvider?.isOnDevice == true {

@@ -194,8 +194,10 @@ enum OnDevice {
         var last = messages.last.map(text) ?? ""
         var history = messages.dropLast().map { (role: $0.role, text: text($0)) }.filter { !$0.text.isEmpty }
 
-        // 题目原文是繁体字（题目就在系统提示词里）时用繁体回答，和云端的做法一样
-        let language = AILanguage.onDeviceLine(traditional: Tutor.isTraditional(system))
+        // 题目原文是繁体字时用繁体回答，和云端的做法一样。做题页的题目就在系统提示词里；白板上的题目在这一轮的话里，
+        // 白板在系统提示词里加了那句繁体要求，看到它也算（只看题目字面的话，白板的繁体题会先被要求“用简体回答”，和那句打架）。
+        // 不看学生自己写的字：学生用繁体打字，不该把简体题的回答也换成繁体，云端也只看题目
+        let language = AILanguage.onDeviceLine(traditional: Tutor.isTraditional(system) || system.contains(Tutor.traditionalRuleLine))
         func instructions() -> String { system.isEmpty ? language : language + "\n\n" + system }
         func prompt() -> String {
             guard !history.isEmpty else { return last }
@@ -277,24 +279,39 @@ enum OnDevice {
 
     /// 做题页检查的结果拼成云端模型输出的那种格式，parseVerdict / extractMarks 原样能读：
     /// <verdict>X</verdict>、反馈、“下一步：”，判错时再加 <mark line="N">短评</mark>（只留行号在 rows 里的，最多 3 个）
-    static func checkText(verdict: String, reason: String, nextStep: String, mistakes: [(line: Int, note: String)],
+    /// mistakes 的 row 是模型写的行号原样（"3"、分栏写的行是 "3b"），这里再认
+    static func checkText(verdict: String, reason: String, nextStep: String, mistakes: [(row: String, note: String)],
                           rows: ClosedRange<Int>?) -> String {
         let v = verdict.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let verdict = ["correct", "wrong", "unfinished"].contains(v) ? v : "unfinished"
         var text = "<verdict>\(verdict)</verdict>\n" + withoutTags(reason).trimmingCharacters(in: .whitespacesAndNewlines)
         var next = withoutTags(nextStep).trimmingCharacters(in: .whitespacesAndNewlines)
-        // 模型自己又写了一遍“下一步：”就去掉
-        for label in ["**下一步：**", "下一步：", "**Next step:**", "Next step:", "**다음 단계:**", "다음 단계:"] where next.hasPrefix(label) {
-            next = String(next.dropFirst(label.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        // 模型自己又写了一遍“下一步：”就去掉。写法很多（**下一步**：、下一步:、Next Step:、**다음 단계**: …），按样子去，不列举
+        // 只有标签本身加粗时才去掉冒号后面的 **，不然会把后面加粗内容开头的 ** 也去掉（“Next step: **两边减 3**”）
+        let label = #"^\s*(?:\*\*\s*(?:下一步|next\s*step|다음\s*단계)\s*(?:\*\*\s*[:：]|[:：]\s*\*\*)|(?:下一步|next\s*step|다음\s*단계)\s*[:：])"#
+        if let r = next.range(of: label, options: [.regularExpression, .caseInsensitive]) {
+            next = String(next[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if verdict != "correct", !next.isEmpty { text += "\n\n" + Tutor.nextStepLabel + " " + next }
         if verdict == "wrong", let rows {
-            for m in mistakes.filter({ rows.contains($0.line) }).prefix(3) {
+            let marks = mistakes.compactMap { m in rowLabel(m.row).map { (line: $0.line, part: $0.part, note: m.note) } }
+            for m in marks.filter({ rows.contains($0.line) }).prefix(3) {
                 let note = shortNote(withoutTags(m.note))
-                if !note.isEmpty { text += "\n<mark line=\"\(m.line)\">\(note)</mark>" }
+                // 带上块的字母（3b），extractMarks 才知道只划这一行右边那块，不会把左边写对的也划上
+                if !note.isEmpty { text += "\n<mark line=\"\(m.line)\(m.part ?? "")\">\(note)</mark>" }
             }
         }
         return text
+    }
+
+    /// 模型写的行号：“3”“3b”“第 3 行”都认，返回 (行号, 块的字母)。字母后面紧跟着字母的不算（“3 and” 不会读成 3a）
+    static func rowLabel(_ s: String) -> (line: Int, part: String?)? {
+        guard let r = s.range(of: #"[0-9]+[a-z]?(?![a-z])"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let token = s[r].lowercased()
+        let digits = token.prefix { $0.isASCII && $0.isNumber }
+        guard let line = Int(digits), line > 0 else { return nil }
+        let letter = String(token.dropFirst(digits.count))
+        return (line, letter.isEmpty ? nil : letter)
     }
 
     /// 白板检查的结果拼成 parseBoardReply 能读的格式
@@ -333,10 +350,12 @@ enum OnDevice {
                 "判 wrong 时可以在最后加 <mark line=\"行号\">几个字的短评</mark>，最多 3 个。",
                 " If wrong, you may end with up to 3 <mark line=\"row number\">a few words</mark>.")
             return Tutor.pick("""
-                按下面的格式回答，不要写别的：第一行只写 <verdict>correct</verdict>、<verdict>wrong</verdict> 或 <verdict>unfinished</verdict>（全对且做完 / 有错 / 目前都对但没做完）；\
+                【回答格式】（以这里为准：不要按上面 reason、mistakes、nextStep、verdict 的字段名写；这几个标签必须照写，不算 HTML 标签）
+                第一行只写 <verdict>correct</verdict>、<verdict>wrong</verdict> 或 <verdict>unfinished</verdict>（全对且做完 / 有错 / 目前都对但没做完）；\
                 然后用一两句话说明；没做完或有错时另起一行，以“\(Tutor.nextStepLabel)”开头写出下一步或改正后的算式。\(marks)
                 """, """
-                Answer in exactly this format and nothing else: the first line is only <verdict>correct</verdict>, <verdict>wrong</verdict> or <verdict>unfinished</verdict> \
+                [Answer format] (this overrides the field names reason, mistakes, nextStep and verdict above; these tags are required and do not count as HTML tags)
+                The first line is only <verdict>correct</verdict>, <verdict>wrong</verdict> or <verdict>unfinished</verdict> \
                 (complete and right / has a mistake / right so far but not finished); then one or two sentences of feedback; if wrong or unfinished, \
                 a new line starting with "\(Tutor.nextStepLabel)" giving the corrected or next step.\(marks)
                 """)
@@ -345,12 +364,63 @@ enum OnDevice {
                 "要指某一行时，在 </reply> 后面加 <comment line=\"行号\">一句话</comment>，最多 4 个。",
                 " To point at a line, add up to 4 <comment line=\"row number\">one sentence</comment> after </reply>.")
             return Tutor.pick("""
-                按下面的格式回答，不要写别的：先写 <verdict>correct</verdict>、<verdict>wrong</verdict> 或 <verdict>unsure</verdict>，然后把反馈写在 <reply>…</reply> 里。\(comments)
+                【回答格式】（以这里为准：不要按上面 reply、comments、verdict 的字段名写；这几个标签必须照写，不算 HTML 标签）
+                先写 <verdict>correct</verdict>、<verdict>wrong</verdict> 或 <verdict>unsure</verdict>，然后把反馈写在 <reply>…</reply> 里。\(comments)
                 """, """
-                Answer in exactly this format and nothing else: first <verdict>correct</verdict>, <verdict>wrong</verdict> or <verdict>unsure</verdict>, \
+                [Answer format] (this overrides the field names reply, comments and verdict above; these tags are required and do not count as HTML tags)
+                First <verdict>correct</verdict>, <verdict>wrong</verdict> or <verdict>unsure</verdict>, \
                 then your feedback inside <reply>…</reply>.\(comments)
                 """)
         }
+    }
+
+    /// 流式生成每次给的是到目前为止的全文：算出新增的部分。按 Unicode 标量比，不按 Character 比：
+    /// 上一次正好停在“✔”、这一次补上变体符号成了“✔️”时，按 Character 比两段开头就不一样，会把“✔”再发一遍（或丢掉“\r\n”里的字）
+    static func delta(from sent: String, to full: String) -> String {
+        let old = Array(sent.unicodeScalars), new = Array(full.unicodeScalars)
+        var i = 0
+        while i < old.count, i < new.count, old[i] == new[i] { i += 1 }
+        var rest = String.UnicodeScalarView()
+        rest.append(contentsOf: new[i...])
+        return String(rest)
+    }
+
+    /// 退回普通文字生成时，模型有时不写标签，照着提示词里的字段名写成“verdict：correct”“reason：……”：
+    /// 把判定那一行换成 <verdict> 标签、去掉字段名，不然判定读不出来，全对的也会按“错了”记
+    static func tagFieldStyle(_ text: String, structured: StructuredReply) -> String {
+        guard !text.contains("<verdict") else { return text }
+        // 字段名加粗（**verdict**：、**verdict：**）时连 ** 一起去；没加粗时冒号后面的 ** 是内容的，留着
+        let names = #"(?:verdict|reason|reply|next\s*step|mistakes|comments)"#
+        let field = #"^\s*(?:[-*•]\s+)?(?:\*\*\s*"# + names + #"\s*(?:\*\*\s*[:：]|[:：]\s*\*\*)|"# + names + #"\s*[:：])\s*"#
+        var verdict: String?
+        var kept: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            guard let r = line.range(of: field, options: [.regularExpression, .caseInsensitive]) else { kept.append(line); continue }
+            let name = line[r].lowercased().filter { $0.isLetter }
+            let value = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+            switch name {
+            case "verdict":
+                verdict = value.lowercased().components(separatedBy: CharacterSet.letters.inverted).first { !$0.isEmpty }
+            case "nextstep":
+                if !value.isEmpty { kept.append(Tutor.nextStepLabel + " " + value) }
+            case "mistakes", "comments":
+                // 只写了“无 / none / []”的去掉；写了内容的留着（行号短评读不准，当普通文字显示）
+                let placeholder = #"^[（(]?\s*(无|没有|暂无|空|留空|none|n/?a|empty|\[\s*\]|-)\s*[)）]?\s*[.。]?$"#
+                if !value.isEmpty, value.range(of: placeholder, options: [.regularExpression, .caseInsensitive]) == nil {
+                    kept.append(value)
+                }
+            default:
+                kept.append(value)
+            }
+        }
+        let allowed: [String]
+        switch structured {
+        case .check: allowed = ["correct", "wrong", "unfinished"]
+        case .board: allowed = ["correct", "wrong", "unsure"]
+        }
+        guard let v = verdict, allowed.contains(v) else { return text }
+        let body = kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return "<verdict>\(v)</verdict>\n" + body
     }
 
     /// 退回普通文字生成时，模型自己写的标记里行号不在范围内的去掉
@@ -408,13 +478,25 @@ struct OnDeviceLineNote {
     var note: String
 }
 
+/// 做题页标错用：行号写成字符串，分栏写的行（图片左边印的是 3a、3b）才能指到右边那一块。白板没有分栏，还用 OnDeviceLineNote
+@available(iOS 26.0, macOS 26.0, *)
+@Generable
+struct OnDeviceRowNote {
+    // 用 pattern 限定成“数字 + 可选的一个字母”：只写描述的话，小模型可能写“第二行”或抄一个式子进来，标记就丢了或标错行
+    @Guide(description: "Row label as printed in grey at the left of that row, e.g. 3, or 3b for a block of a row written in two blocks",
+           .pattern(#/[1-9][0-9]{0,2}[a-z]?/#))
+    var row: String
+    @Guide(description: "A few words on what is wrong in that row")
+    var note: String
+}
+
 @available(iOS 26.0, macOS 26.0, *)
 @Generable(description: "A tutor's check of a student's solution")
 struct OnDeviceCheckReply {
     @Guide(description: "One or two sentences to the student. If there is a mistake, name the first wrong step and what is wrong with it; otherwise confirm what is right.")
     var reason: String
     @Guide(description: "Rows that contain a mistake. Empty if nothing is wrong or rows are not numbered.", .maximumCount(3))
-    var mistakes: [OnDeviceLineNote]
+    var mistakes: [OnDeviceRowNote]
     @Guide(description: "The corrected step, or the next step to write, with its expression as $$...$$. Empty if the solution is complete and correct.")
     var nextStep: String
     @Guide(description: "correct: complete and right. wrong: has a mistake. unfinished: right so far but not finished.", .anyOf(["correct", "wrong", "unfinished"]))
@@ -529,7 +611,7 @@ enum OnDeviceLLM {
                             // 退回来的这一次等写完再整段给：要先去掉行号不对的标记
                             if structured == nil {
                                 // 正常是在后面接着写；万一前面的被改写了，从不一样的地方接着给
-                                let delta = full.hasPrefix(sent) ? String(full.dropFirst(sent.count)) : String(full.dropFirst(full.commonPrefix(with: sent).count))
+                                let delta = OnDevice.delta(from: sent, to: full)
                                 if !delta.isEmpty { continuation.yield(delta) }
                             }
                             sent = full
@@ -544,7 +626,9 @@ enum OnDeviceLLM {
                     noted = true
                     note(session, in: usage)
                     if let structured {
-                        if !sent.isEmpty { continuation.yield(OnDevice.dropOutOfRange(sent, structured: structured)) }
+                        if !sent.isEmpty {
+                            continuation.yield(OnDevice.dropOutOfRange(OnDevice.tagFieldStyle(sent, structured: structured), structured: structured))
+                        }
                     } else if cutShort {
                         continuation.yield("\n\n" + L("（回答太长，端侧模型只能写到这里。）"))
                     }
@@ -569,7 +653,7 @@ enum OnDeviceLLM {
         case .check(let rows):
             let r = try await session.respond(to: makePrompt(prompt, image: image), generating: OnDeviceCheckReply.self, options: options).content
             return OnDevice.checkText(verdict: r.verdict, reason: r.reason, nextStep: r.nextStep,
-                                      mistakes: r.mistakes.map { ($0.line, $0.note) }, rows: rows)
+                                      mistakes: r.mistakes.map { ($0.row, $0.note) }, rows: rows)
         case .board(let lineCount):
             let r = try await session.respond(to: makePrompt(prompt, image: image), generating: OnDeviceBoardReply.self, options: options).content
             return OnDevice.boardText(verdict: r.verdict, reply: r.reply, comments: r.comments.map { ($0.line, $0.note) }, lineCount: lineCount)

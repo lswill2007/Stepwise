@@ -526,7 +526,8 @@ extension AppStore {
         let onDevice = client.config.isOnDevice
         let image = onDevice && !client.config.canSeeImages ? nil : image
         if onDevice, !client.config.canSeeImages, block.kind == .canvas {
-            errorMessage = Self.cannotSeeHandwriting.localizedDescription
+            // 手写块没法打字代替，不能用“可以打字作答”那句
+            errorMessage = Self.cannotSeeInk.localizedDescription
             return
         }
         let comment = NoteComment(blockID: blockID, region: region, question: question)

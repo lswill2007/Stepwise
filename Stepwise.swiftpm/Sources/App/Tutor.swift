@@ -297,8 +297,10 @@ enum Tutor {
     /// 题目原文是繁体字（香港、台湾的题）：中文提示词整套是简体写的，模型容易跟着用简体，这里单独点明
     static func traditionalRule(for text: String) -> String {
         guard isTraditional(text) else { return "" }
-        return "\n\n【用字】这道题的原文是繁体字：你的所有回答都必须用繁体中文书写，不要出现简体字。"
+        return "\n\n" + traditionalRuleLine
     }
+    /// 端侧模型的说明里看到这句（白板把它加在系统提示词里，题目本身在这一轮的话里），语言那一行就改成繁体，两句不打架
+    static let traditionalRuleLine = "【用字】这道题的原文是繁体字：你的所有回答都必须用繁体中文书写，不要出现简体字。"
 
     /// 每次请求最后附上的一句提醒：开门见山；繁体题用繁体回答，韩语回答时再提醒一次用韩语
     static func replyReminder(for q: Question) -> String {
