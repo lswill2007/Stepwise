@@ -473,4 +473,11 @@ struct BoardComment: Codable, Equatable {
     var line: Int
     var note: String
     var rect: InkRegion?
+
+    /// 显示、发回给模型时用：去掉模型自己在开头写的 ①、(1)、1. 这类序号（前面已经有红色的标号，不然成了“1 ①”）
+    var displayNote: String {
+        let stripped = note.replacingOccurrences(of: #"^\s*(?:[①-⑳]|[\(（]\d{1,2}[\)）]|\d{1,2}[\.．、](?!\d))\s*"#,
+                                                 with: "", options: .regularExpression)
+        return stripped.isEmpty ? note : stripped
+    }
 }

@@ -568,7 +568,7 @@ extension Tutor {
         case "wrong": verdict = pick("判为有错", "judged wrong")
         default: verdict = pick("没写完或没法判断", "unfinished or couldn't be judged")
         }
-        let marks = last.comments.enumerated().map { "\(circled($0.offset + 1)) \($0.element.note)" }.joined(separator: "\n")
+        let marks = last.comments.enumerated().map { "\(circled($0.offset + 1)) \($0.element.displayNote)" }.joined(separator: "\n")
         let feedback = clip(last.text, compact ? 300 : 800) + (marks.isEmpty ? "" : "\n" + marks)
         return pick("""
         【上次检查这一处时（\(verdict)）的反馈】
@@ -611,7 +611,7 @@ extension Tutor {
             default: head = pick("（没写完或没法判断）", "(unfinished or couldn't be judged) ")
             }
         }
-        let marks = note.comments.enumerated().map { "\(circled($0.offset + 1)) \($0.element.note)" }.joined(separator: "\n")
+        let marks = note.comments.enumerated().map { "\(circled($0.offset + 1)) \($0.element.displayNote)" }.joined(separator: "\n")
         return head + clip(note.text, limit) + (marks.isEmpty ? "" : "\n" + marks)
     }
 

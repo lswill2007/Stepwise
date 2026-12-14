@@ -100,6 +100,8 @@ struct BoardVerdictIcon: View {
 final class BoardViewport: ObservableObject {
     @Published var offset: CGPoint = .zero
     @Published var zoom: CGFloat = 1
+    /// 对话栏里点了某一条：画布上它圈的地方闪两下（每点一次加一）。放在这里，只有画布上面那一层跟着刷新，对话栏不重画
+    @Published var pulse = 0
 
     func screen(_ p: CGPoint) -> CGPoint {
         CGPoint(x: p.x * zoom - offset.x, y: p.y * zoom - offset.y)
@@ -240,22 +242,51 @@ final class BoardState: ObservableObject {
         if offset != canvas.contentOffset { canvas.contentOffset = offset }
     }
 
-    /// 让纸上这一块（纸的坐标）露出来；已经看得见就不动，太大时先露出左上角
-    func reveal(_ rect: CGRect) {
-        guard let canvas, visibleSize.width > 1 else { return }
+    /// 下面笔的工具条盖住白板的高度（屏幕上的点）：翻过去露出来时不算这一块
+    static let paletteHeight: CGFloat = 84
+
+    /// 让纸上这一块（纸的坐标）露出来；已经看得见就不动，太大时先露出左上角。
+    /// centered：露不全的那个方向把它挪到正中间（“在白板上看”），不是刚好贴着边。
+    /// 返回要不要滚（滚的时候有动画）
+    @discardableResult
+    func reveal(_ rect: CGRect, centered: Bool = false) -> Bool {
+        guard let canvas, visibleSize.width > 1 else { return false }
         let z = canvas.zoomScale
         let target = CGRect(x: rect.minX * z, y: rect.minY * z, width: rect.width * z, height: rect.height * z)
             .insetBy(dx: -24, dy: -24)
         let width = max(1, visibleSize.width - coveredRight)
+        let height = max(1, visibleSize.height - Self.paletteHeight)
         // 画布比看得见的大，scrollRectToVisible 会把裁掉的那块也当成看得见：按看得见的大小自己算
         var offset = canvas.contentOffset
-        if target.maxX > offset.x + width { offset.x = target.maxX - width }
-        if target.minX < offset.x { offset.x = target.minX }
-        if target.maxY > offset.y + visibleSize.height { offset.y = target.maxY - visibleSize.height }
-        if target.minY < offset.y { offset.y = target.minY }
+        if centered {
+            if target.minX < offset.x || target.maxX > offset.x + width {
+                offset.x = target.width <= width ? target.midX - width / 2 : target.minX
+            }
+            if target.minY < offset.y || target.maxY > offset.y + height {
+                offset.y = target.height <= height ? target.midY - height / 2 : target.minY
+            }
+        } else {
+            if target.maxX > offset.x + width { offset.x = target.maxX - width }
+            if target.minX < offset.x { offset.x = target.minX }
+            if target.maxY > offset.y + height { offset.y = target.maxY - height }
+            if target.minY < offset.y { offset.y = target.minY }
+        }
         offset.x = min(max(0, offset.x), max(0, canvas.contentSize.width - visibleSize.width))
         offset.y = min(max(0, offset.y), max(0, canvas.contentSize.height - visibleSize.height))
-        if offset != canvas.contentOffset { canvas.setContentOffset(offset, animated: true) }
+        guard abs(offset.x - canvas.contentOffset.x) > 0.5 || abs(offset.y - canvas.contentOffset.y) > 0.5 else { return false }
+        canvas.setContentOffset(offset, animated: true)
+        return true
+    }
+
+    /// “在白板上看”：选中这一条，翻到它圈的地方（看得见就不翻），再闪两下，看得见也知道是哪一块
+    func show(_ note: BoardNote) {
+        if focusedNote != note.id { focusedNote = note.id }
+        if reveal(note.region.rect, centered: true) {
+            // 滚完再闪，不然闪的时候还在动
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in self?.viewport.pulse += 1 }
+        } else {
+            viewport.pulse += 1
+        }
     }
 
     /// 笔迹变了（写了、擦了、拖动了选中的笔迹）：框选作废，画布可能要加长
@@ -813,6 +844,8 @@ struct WhiteboardView: View {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            // 导航栏下面（对话栏上方）也是纸的颜色，和白板连成一片
+            .background(Ink.paper)
             .navigationTitle(board.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1066,7 +1099,10 @@ private struct BoardOverlay: View {
             ForEach(board.boardQuestions) { block in
                 questionBlock(block)
             }
-            if showsMarks { marks }
+            if showsMarks {
+                marks
+                pulseHighlight
+            }
             if let selection = state.selection {
                 let rect = viewport.screen(selection.bounds).insetBy(dx: -8, dy: -8)
                 if selection.showsFrame {
@@ -1175,6 +1211,29 @@ private struct BoardOverlay: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// 点了“在白板上看”（或对话栏里的一条）：圈的地方整块淡橙色、加粗的框闪两下，平时看不见
+    @ViewBuilder
+    private var pulseHighlight: some View {
+        if let note = state.focusedNote.flatMap({ id in board.notes.first { $0.id == id } }) ?? board.notes.last {
+            let r = viewport.screen(note.region.rect).insetBy(dx: -6, dy: -6)
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.orange.opacity(0.16))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange, lineWidth: 2.5))
+                .frame(width: max(r.width, 1), height: max(r.height, 1))
+                .keyframeAnimator(initialValue: 0.0, trigger: viewport.pulse) { view, value in
+                    view.opacity(value)
+                } keyframes: { _ in
+                    LinearKeyframe(1, duration: 0.15)
+                    LinearKeyframe(0.2, duration: 0.3)
+                    LinearKeyframe(1, duration: 0.25)
+                    LinearKeyframe(1, duration: 0.3)
+                    LinearKeyframe(0, duration: 0.6)
+                }
+                .offset(x: r.minX, y: r.minY)
+                .allowsHitTesting(false)
+        }
     }
 
     private func send(_ selection: BoardSelection, question: String?) {
@@ -1356,10 +1415,12 @@ private struct BoardChatPanel: View {
                 input(places)
             }
         }
+        // 放在右边一栏时从导航栏下面开始，底色不铺到导航栏下面：右上角透明的按钮条只压在纸上，
+        // 不会一半压着白板、一半压着对话栏；浮着时是一张圆角卡片
         .background(Ink.sidebar, in: RoundedRectangle(cornerRadius: floating ? 14 : 0))
         .clipShape(RoundedRectangle(cornerRadius: floating ? 14 : 0))
-        // 放在右边一栏时底色一直铺到导航栏下面（裁剪之后再铺，不然被裁掉）；浮着时是一张圆角卡片
-        .background { if !floating { Ink.sidebar.ignoresSafeArea() } }
+        // 下面一直铺到屏幕底边（裁剪之后再铺，不然被裁掉），不在底下留一条纸色
+        .background { if !floating { Ink.sidebar.ignoresSafeArea(edges: .bottom) } }
         .overlay {
             if floating {
                 RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.2))
@@ -1509,10 +1570,9 @@ private struct BoardChatPanel: View {
 
     // MARK: 动作
 
-    /// 选中一条：白板上标它，并翻到它圈的地方
+    /// 选中一条：白板上标它，翻到它圈的地方，闪两下
     private func focus(_ note: BoardNote) {
-        state.focusedNote = note.id
-        state.reveal(note.region.rect)
+        state.show(note)
     }
 
     /// 这一处现在的样子：第一次圈的那块地方（四周放宽一点）里现在的笔迹。
@@ -1682,7 +1742,7 @@ private struct BoardEntryView: View {
                         .frame(width: 16, height: 16)
                         .background(Ink.red.opacity(0.85), in: Circle())
                         .padding(.top, 2)
-                    RichText(comment.note, scale: 0.82, remember: !streaming)
+                    RichText(comment.displayNote, scale: 0.82, remember: !streaming)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1756,7 +1816,7 @@ private struct BoardEntryView: View {
                                 .font(.caption.weight(.bold)).foregroundStyle(.white)
                                 .frame(width: 22, height: 22)
                                 .background(Ink.red.opacity(0.85), in: Circle())
-                            RichText(comment.note, scale: 1.05)
+                            RichText(comment.displayNote, scale: 1.05)
                         }
                     }
                 }
