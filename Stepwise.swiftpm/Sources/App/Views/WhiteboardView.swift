@@ -717,6 +717,8 @@ struct BoardCanvas: UIViewRepresentable {
         canvas.drawingGestureRecognizer.addTarget(context.coordinator, action: #selector(NotebookCanvas.Coordinator.drawingGesture(_:)))
         // 白板往下写会自己加长：框选的笔迹可以往下挪
         canvas.growsDown = true
+        // 手指点空白处不弹 PencilKit 自带的“全选 / 插入空行”
+        canvas.hidesSystemEditMenu = true
 
         container.addSubview(pattern)
         container.addSubview(canvas)

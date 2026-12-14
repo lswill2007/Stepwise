@@ -316,6 +316,24 @@ final class PadCanvasView: PKCanvasView {
         // 画布从页面上拿掉了：垫着的截图一起拿掉，不留在原来的地方
         if window == nil { removeRedrawCover() }
         if window == nil { unfreezeAfterPinch() }
+        removeSystemEditMenu()
+    }
+
+    // MARK: 不弹 PencilKit 自带的菜单
+
+    /// 手指点一下空白处，PencilKit 会弹出自己的“全选 / 插入空行”（挂在画布里画笔迹的那一层上）。
+    /// 白板用 App 自己的框选、粘贴，不要这个菜单：打开后把那一层的编辑菜单拿掉
+    var hidesSystemEditMenu = false {
+        didSet { removeSystemEditMenu() }
+    }
+
+    private func removeSystemEditMenu() {
+        guard hidesSystemEditMenu else { return }
+        for view in subviews {
+            for interaction in view.interactions where interaction is UIEditMenuInteraction {
+                view.removeInteraction(interaction)
+            }
+        }
     }
 
     /// 系统决定这一笔归不归“随手写”时，会先做一次命中测试，只问命中的那一层视图：命中的是谁就给谁挂上“不让”
@@ -798,6 +816,8 @@ final class PadCanvasView: PKCanvasView {
         // 会把内容挪一点；之后画布变成新的大小，这一点却留着：笔迹整体偏几个点，等下一次重画才跳回去
         if fillsBounds, contentOffset != .zero { contentOffset = .zero }
         super.layoutSubviews()
+        // PencilKit 换了画笔迹的那一层（或者后来才挂上菜单）也拿掉
+        removeSystemEditMenu()
         // 画布滚动、缩放了：垫着的截图对不上了，拿掉。
         // 只是挪了位置、变宽变窄（收起拉出栏以后页面重排）：笔迹按画布左上角算，截图跟着左上角挪过去接着垫着，
         // 拿掉的话 PencilKit 重画好之前字会空一两帧
